@@ -51,7 +51,7 @@
 | `manage_view_filter` | Lee/establece/limpia el filtro de la vista Biblioteca (reglas = mismas que colecciones inteligentes). |
 | `get_collection_photos` | Lista las fotos de una colección (incluidas las anidadas en conjuntos), paginado. |
 | `create_collection_set` | Conjuntos que agrupan colecciones en el panel Catálogo. |
-| `add_range_mask` | Máscaras de **rango** (luminancia/color/profundidad) con ajustes — límites honestos documentados. |
+| `add_range_mask` | Máscaras de **rango** (luminancia/color/profundidad) con ajustes — límites honestos documentados. En LrC 16.x `depth` se rechaza: Adobe informa datos de profundidad incluso en fotos sin mapa, así que la máscara parecería válida sin seleccionar por profundidad. |
 | `toggle_mask_overlay` | Prende/apaga el overlay rojo de máscaras en Revelar para revisión visual humana. |
 | `search_photos` (+) | Ahora acepta `rules` avanzadas (cámara, lente, ISO, copyName, hasAdjustments…) con el mismo formato de las colecciones inteligentes. |
 | `add_ai_mask` (+) | Acepta `adjustment_preset` (darken_sky, brighten_subject, blur_background, enhance_landscape) además de ajustes manuales. |

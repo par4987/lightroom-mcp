@@ -93,6 +93,8 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 | 4 | `dry_run`, `items`, `include_path`, `sections`, paginación | Contratos nuevos con tests, sin cambiar el nombre de las 27 herramientas compartidas. |
 | 5 | Resto de P2, una herramienta por release | Cada una con spec Lua + contrato + validación en vivo sobre copia virtual. |
 
+**Estado (2026-11-29):** con LrC **16.0.1** confirmada, adelanté el primer slice de la fase 2: `add_range_mask` con `range_type: "depth"` se rechaza ahora en 16.x antes de cambiar de módulo o escribir nada. Adobe rellena `LuminanceDepthSampleInfo` incluso en fotos sin mapa de profundidad, así que en 16.x no podemos distinguir una máscara de profundidad real de una máscara vacía que parece válida. Luminancia y color siguen disponibles; 15.6 conserva `depth`. Cubierto por 4 specs nuevos, incluido un guard que lee el fuente para que quitar la comprobación de versión falle el suite. Como 3.2.6 ya está publicado, este cambio va en **3.2.7**.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs

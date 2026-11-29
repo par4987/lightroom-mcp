@@ -185,7 +185,12 @@ local function setup(opts)
     local executedCommands = {}
     local deletedFiles = {}
     helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
+        LrApplication = {
+            activeCatalog = function() return catalog end,
+            versionTable = function()
+                return opts.lightroomVersion or { major = 15, minor = 6 }
+            end,
+        },
         LrLogger = helper.defaultLrLogger(),
         -- startAsyncTask runs its body immediately: the handler spawns a fresh
         -- task for the adjustment write (see HandlerAIMasks.lua:400) and then
@@ -673,6 +678,32 @@ describe("HandlerAIMasks.addRangeMask", function()
             ctx.handler.addRangeMask({ photo_ids = { 914 }, range_type = "vibration" })
         end, "range_type must be one of: luminance, color, depth")
     end)
+
+    it("refuses depth range masks on Lightroom Classic 16.x before creating anything", function()
+        local ctx = setup({ lightroomVersion = { major = 16, minor = 0 } })
+        local ok, err = pcall(function()
+            ctx.handler.addRangeMask({ photo_ids = { 914 }, range_type = "depth" })
+        end)
+        assert.is_false(ok)
+        assert.is_true(tostring(err):find("not reliable in Lightroom Classic 16.0", 1, true) ~= nil)
+        -- No module switch, no SDK mask, no develop-settings write.
+        assert.are.equal(0, #ctx.controllerState.createdMasks)
+        assert.are.equal(0, #ctx.moduleSwitches)
+    end)
+
+    it("still creates depth range masks on 15.6", function()
+        local ctx = setup({ lightroomVersion = { major = 15, minor = 6 } })
+        local r = ctx.handler.addRangeMask({ photo_ids = { 914 }, range_type = "depth" })
+        assert.is_true(r.success)
+        assert.are.equal("depth", ctx.controllerState.createdMasks[1].subtype)
+    end)
+
+    it("leaves luminance and color range masks available on 16.x", function()
+        local ctx = setup({ lightroomVersion = { major = 16, minor = 0 } })
+        local r = ctx.handler.addRangeMask({ photo_ids = { 914 }, range_type = "luminance" })
+        assert.is_true(r.success)
+        assert.are.equal("luminance", ctx.controllerState.createdMasks[1].subtype)
+    end)
 end)
 
 describe("HandlerAIMasks adjustment presets", function()
@@ -763,5 +794,26 @@ describe("HandlerAIMasks.removeMask remove_all", function()
         assert.has_error(function()
             ctx.handler.removeMask({ photo_id = 914, remove_all = true })
         end, "remove_all strips every mask from the photo: pass confirm=true to proceed")
+    end)
+end)
+
+describe("HandlerAIMasks depth range guard", function()
+    -- The 16.x refusal is a source-level invariant: with a mocked versionTable
+    -- the behavioural specs pass whether or not the real handler asks Lightroom
+    -- for its version. Read the source so removing the guard fails the suite.
+    it("checks the installed Lightroom version before a depth range write", function()
+        local src
+        for entry in package.path:gmatch("[^;]+") do
+            local path = entry:gsub("%?%.lua$", "") .. "HandlerAIMasks.lua"
+            local fh = io.open(path, "r")
+            if fh then
+                src = fh:read("*a")
+                fh:close()
+                break
+            end
+        end
+        assert.is_not_nil(src, "cannot read HandlerAIMasks.lua")
+        assert.is_not_nil(src:find("LrApplication%.versionTable%(%)", 1), "the handler must ask Lightroom for its version")
+        assert.is_not_nil(src:find("major%s*>=%s*16", 1), "the handler must refuse depth range masks on 16.x")
     end)
 end)

@@ -1817,7 +1817,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "add_range_mask",
     luaHandler: "HandlerAIMasks.addRangeMask",
     description:
-      "Create a range mask (luminance / color / depth) on photos and optionally apply adjustment sliders to it — e.g., a luminance mask with exposure -0.5 darkens the bright tones. HONEST LIMITATION: the SDK cannot set the range bounds or sample points, so the mask starts covering the full range; refine the bounds in Lightroom's UI, or drive the look through the sliders. 'depth' needs photos with depth data (e.g., iPhone portraits).",
+      "Create a range mask (luminance / color / depth) on photos and optionally apply adjustment sliders to it — e.g., a luminance mask with exposure -0.5 darkens the bright tones. HONEST LIMITATION: the SDK cannot set the range bounds or sample points, so the mask starts covering the full range; refine the bounds in Lightroom's UI, or drive the look through the sliders. 'depth' needs photos with depth data (e.g., iPhone portraits) and is refused on Lightroom Classic 16.x, which reports depth data even on photos without a depth map; create depth range masks in Lightroom's masking panel instead.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

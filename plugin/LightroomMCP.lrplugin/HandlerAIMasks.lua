@@ -823,6 +823,22 @@ function AIMaskHandler.addRangeMask(args)
         error("range_type must be one of: luminance, color, depth")
     end
 
+    -- LrC 16.0 fills LuminanceDepthSampleInfo even on photos with no depth
+    -- map, so a depth range mask created through the SDK can look valid
+    -- without actually selecting by depth. Refuse BEFORE switching modules
+    -- or creating anything, rather than reporting a hollow success.
+    if rangeType == "depth" then
+        local version = LrApplication.versionTable()
+        local major = tonumber(version.major) or 0
+        if major >= 16 then
+            local label = tostring(version.major) .. "." .. tostring(version.minor)
+            error("range_type 'depth' is not reliable in Lightroom Classic " .. label
+                .. ": 16.x reports depth data even for photos without a depth map, so a mask"
+                .. " created here could look valid without selecting by depth. Create the depth"
+                .. " range mask in Lightroom's masking panel, or use Lightroom Classic 15.6.", 0)
+        end
+    end
+
     local adjustments, presetName = resolveAdjustments(args)
 
     local catalog = LrApplication.activeCatalog()
