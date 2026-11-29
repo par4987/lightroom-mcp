@@ -59,6 +59,8 @@
 
 Y **todas las herramientas originales**: `search_photos`, `get_selected_photos`, `get_photo_metadata`, `list_collections`, `create_collection`, `add_to_collection`, `set_keywords`, `set_rating`, `import_photos`, `export_photos`, `list_develop_presets`, `get_develop_preset`, `compare_develop_presets`, `create_develop_preset`, `export_develop_preset`, `apply_develop_preset`, `copy_develop_settings`, `set_develop_settings`.
 
+El inventario comparativo contra el upstream (v0.27.0), qué conviene portar y cómo se verifican los ports está en [UPSTREAM-DIFF.md](UPSTREAM-DIFF.md).
+
 ---
 
 ## Instalación (Claude Desktop, paso a paso)

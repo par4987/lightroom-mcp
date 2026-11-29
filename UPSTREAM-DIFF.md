@@ -1,0 +1,115 @@
+# Diff contra el upstream y plan de funcionalidad
+
+**Fecha:** 2026-11-29 · **Nuestro fork:** 3.2.6 (`@pired/lightroom-mcp`) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
+
+Este documento responde a una pregunta concreta: ¿seguimos añadiendo funcionalidad a nuestro MCP o migramos al "oficial" de Adobe? La respuesta es **seguir con el nuestro y usar el upstream como fuente de cherry-picks**. Adobe no ofrece hoy nada que sustituya el acceso al catálogo local de Lightroom Classic.
+
+## Por qué no migrar al conector oficial
+
+Hay tres cosas distintas que se llaman "integración de Adobe con Claude":
+
+| Producto | Qué hace | ¿Toca nuestro catálogo? |
+| --- | --- | --- |
+| **Adobe for Claude** (llamado *Adobe for creativity* al lanzarse el 2026-04-28, renombrado *Adobe* en septiembre). MCP remoto en `adobe-creativity.adobe.io/mcp`, 50–109 herramientas. | Edita fotos **subidas** y assets de Creative Cloud: color, luz, presets de Lightroom, recorte, redimensionado, Firefly, Stock, PDF, vídeo. | **No.** Adobe advierte que "no incluye todas las funciones de cada app". Es edición nivel Express/Firefly, no Revelar de Classic. |
+| **MCP local de Creative Cloud** (anunciado en MAX, 2026-11-10). | Un agente externo edita archivos nativos, dejando capas/vectores/secuencias editables. | **No**, y además **Lightroom no figura en la lista**: Photoshop, Illustrator, Premiere y After Effects. Private beta en **early 2027**; Adobe no ha anunciado fecha para Classic. |
+| **Lightroom API** (documentada en junio de 2026; `/v2/catalog`, assets, albums). | API REST de **Lightroom cloud**, con `X-API-Key` y bearer token IMS. | **No**: es el ecosistema nube, no el `.lrcat` local. |
+
+Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Express, PDF y vídeo. No es un reemplazo, y migrar significaría perder justo lo que este proyecto hace: editar el catálogo abierto en Lightroom Classic con precisión de parámetro.
+
+Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
+
+## Inventario: 56 contra 72 herramientas
+
+Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
+
+| | Cantidad |
+| --- | --- |
+| Herramientas en nuestro fork | **56** |
+| Herramientas en upstream v0.27.0 | **72** |
+| Compartidas (mismo nombre) | **27** |
+| Solo en nuestro fork | **29** |
+| Solo en upstream | **45** |
+
+### Lo que es solo nuestro (29)
+
+`add_ai_mask`, `add_local_adjustment`, `add_range_mask`, `add_spots`, `ai_denoise`, `apply_auto`, `batch_metadata`, `clear_spots`, `create_collection_set`, `create_snapshot`, `get_develop_settings`, `get_photo_status`, `get_spots`, `get_tone_curve`, `list_watermarks`, `manage_view_filter`, `navigate_photo`, `read_local_adjustments`, `remove_from_catalog`, `remove_mask`, `reset_develop`, `rotate_photo`, `select_photos`, `set_flags`, `set_noise_reduction`, `set_rating`, `set_tone_curve`, `set_white_balance`, `toggle_mask_overlay`.
+
+**No son 29 carencias del upstream.** La mayoría son la misma capacidad con otro nombre:
+
+| Nuestro nombre | Equivalente upstream | Veredicto |
+| --- | --- | --- |
+| `ai_denoise` | `apply_denoise` | Conservar el nuestro: denoise nativo por menú con fallback manual e informe `native`/`manual_fallback`. |
+| `add_ai_mask` / `add_range_mask` | `create_mask` / `create_range_mask` | Equivalente funcional; el upstream añade `type: "people"/"landscape"` con guard de versión. |
+| `add_local_adjustment` / `read_local_adjustments` | `create_gradient_mask` / `create_brush_mask` / `get_mask` / `set_mask_adjustments` | El upstream es **más capaz**: pincel, curvas y Point Color; nosotros solo gradiente/radial. |
+| `get_spots` / `add_spots` / `clear_spots` | `list_spots` / `update_spot` / `delete_spot` | El upstream **no crea spots**: su README documenta que el SDK no expone creación con herramientas de curación. Nuestro `add_spots` es una capacidad propia. |
+| `set_tone_curve` / `get_tone_curve` | `set_mask_curves` (curvas **locales**, no globales) | Conservar: curva tonal global nuestra, curvas de máscara del upstream. |
+| `create_snapshot` | `create_develop_snapshot` + `list/apply/delete_develop_snapshot` | El upstream cubre el ciclo completo; nosotros solo creamos. |
+| `set_flags` / `set_rating` | `set_rating_and_flag` | El upstream lo unifica y reporta `missing`. |
+| `batch_metadata` | `set_metadata` + `set_ai_metadata` | El upstream separa IPTC de metadatos privados de IA. |
+| `reset_develop` | `reset_develop_adjustments` | Equivalente; el upstream exige `confirm: true`. |
+| `remove_from_catalog` | `remove_photos_from_catalog` | El nuestro está documentado como **Windows-only** y usa teclado; el upstream anuncia LrC 14.3+ sin esa restricción. Candidato a portar. |
+| `create_collection_set` | `create_collection` con ruta `Trips / 2026` | Misma capacidad, distinta interfaz. |
+| `get_develop_settings` | `get_photo_metadata` con `sections: ["developSettings"]` | Conservar: nuestra herramienta directa es más simple para el bucle edit→verificar. |
+| `select_photos`, `navigate_photo`, `manage_view_filter`, `toggle_mask_overlay`, `list_watermarks`, `get_photo_status`, `set_white_balance`, `set_noise_reduction`, `apply_auto`, `rotate_photo` | Sin equivalente directo | Capacidades propias. Mantener. |
+
+### Lo que es solo del upstream (45), por prioridad
+
+**P0 — seguridad y compatibilidad**
+
+- `LIGHTROOM_MCP_READ_ONLY` y `LIGHTROOM_MCP_TOOLSETS=core|develop|masks|all`: ocultan y **rechazan** herramientas destructivas antes de que lleguen al plugin. Hoy nuestro único filtro es `LIGHTROOM_MCP_TOOLS` (lista de nombres) y no hay un modo solo lectura global. Encaja con la elicitation pendiente de las 4 herramientas destructivas: hoy `confirm: true` lo puede cruzar solo el modelo.
+- `GuardedMaskWrite.lua`: comprueba versión de LrC, versión de proceso y formato de máscaras antes de escribir, y revierte si la lectura no coincide. El upstream lo declara explícitamente para **LrC 15.6 y 16.0**. Escribir máscaras sin este guard en 16.x es el riesgo más alto para las ediciones del catálogo.
+- `remove_photos_from_catalog` con selección en la carpeta de origen, reintento de 30 s y restauración de módulo/selección.
+
+**P1 — verificación del bucle de edición**
+
+- `get_photo_stats`: histograma de luminancia del JPEG renderizado, fracciones de clipping, luminancia media y nitidez, hasta 20 fotos con errores por foto. Refuerza `photo-edit-loop`: hoy decidimos mirando el render; con esto podemos decidir antes de re-renderizar.
+- `summarize_develop_settings`: medianas y rangos por cámara e ISO (4 bandas), solo lectura, sobre hasta 200 fotos.
+
+**P1 — robustez en herramientas ya compartidas**
+
+- `dry_run: true` en `copy_develop_settings` y `apply_develop_preset` (2 apariciones en el contrato upstream; **0** en el nuestro).
+- `items: [{photo_id, settings}]` en `set_develop_settings`: hasta 100 fotos en una escritura, validación completa previa y errores que nombran `items.1`.
+- `include_path` en `search_photos`, `get_selected_photos` y `get_collection_photos` (3 apariciones; 0 en las nuestras). Las filas por omisión dejaron de traer `path`.
+- `sections: ["developSettings"|"masks"]` en `get_photo_metadata` (4 apariciones; 0 en las nuestras), con grupo `lensProfile` de solo lectura.
+- Mayor rigor de paginación: `limit` aparece 25 veces en el upstream contra 12 en nuestro fork; `list_develop_presets` pagina con `limit`/`offset` hasta `has_more: false`.
+- `confirm` aparece 17 veces en el upstream contra 11 en el nuestro.
+
+**P2 — funcionalidad nueva**
+
+- `find_duplicate_groups` (dHash + timestamp de captura), `set_ai_metadata`/`get_ai_metadata` (notas privadas, no keywords), `match_photo_style`, `undo_last_step`.
+- `set_gps`, `set_location`, `set_metadata`, `rename_keyword`, `remove_keyword_subtree`.
+- `create_mask_batch` (hasta 200 fotos), `combine_mask`, `invert_mask`, `edit_mask_point_colors`, `delete_masks`.
+- `list_spots`/`update_spot`/`delete_spot`, `get_lens_blur`/`set_lens_blur`, `export_photo_metadata`, `list_export_presets`, `get_folder_photos`, `delete_collection`, `remove_from_collection`.
+
+**Deliberadamente no copiar:** el upstream documenta como límites del SDK la lectura de píxeles/histogramas crudos del sensor (su `get_photo_stats` mide el JPEG renderizado), fusión HDR/panorama, Super Resolution, Assisted Culling, Dust Removal y Render to DNG. No hay herramienta que los habilite mágicamente.
+
+## Plan de cherry-pick
+
+| Fase | Cambio | Criterio de aceptación |
+| --- | --- | --- |
+| 1 | Modo solo lectura + toolsets + resolver la elicitation de las 4 herramientas destructivas | Un host sin `elicitation` no puede ejecutar una escritura sin confirmación humana; `READ_ONLY` bloquea antes del dispatch. |
+| 2 | Guard de máscaras para LrC 15.6/16.0 + duplicados/borrado de spots del upstream | Verificar la versión real de Classic instalada; revertir una escritura fallida de máscara sin tocar fotos de trabajo. |
+| 3 | `get_photo_stats` + `summarize_develop_settings` | El skill `photo-edit-loop` usa el histograma como evidencia previa al render; `size_usable` sigue siendo el gate final. |
+| 4 | `dry_run`, `items`, `include_path`, `sections`, paginación | Contratos nuevos con tests, sin cambiar el nombre de las 27 herramientas compartidas. |
+| 5 | Resto de P2, una herramienta por release | Cada una con spec Lua + contrato + validación en vivo sobre copia virtual. |
+
+**No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
+
+## Estrategia de specs
+
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **399 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
+- Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
+- Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.
+- Gate de release: `python scripts/run_lua_specs.py`, `npx tsc --noEmit`, `npx tsc -p tsconfig.test.json`, `npx jest`, `npx eslint src tests`, `claude plugin validate .`. Solo después: build del tarball, inspección de los 27 `.lua` y arranque por stdio.
+- Validación en vivo: siempre sobre copia virtual o foto de prueba, nunca `reset_develop scope=all` sobre las fotos de Arocena. El catálogo quedó en 138 fotos tras la validación del fix de `remove_from_catalog`.
+
+## Fuentes
+
+- [Adobe for Claude](https://helpx.adobe.com/creative-cloud/apps/integration-with-other-apps/adobe-connectors/adobe-for-claude.html) y [Adobe for creativity](https://developer.adobe.com/adobe-for-creativity/)
+- [Connector Adobe en Claude](https://claude.com/marketplace/connectors/adobe-creativity) — URL, 109 herramientas
+- [Adobe MAX 2026](https://news.adobe.com/news/2026/11/adobe-transforms-creative-cloud-tools) — MCP local, beta early 2027
+- [Release notes de Lightroom Classic](https://helpx.adobe.com/lightroom-classic/help/whats-new/release-notes.html) y [fixed issues](https://helpx.adobe.com/lightroom-classic/desktop/troubleshooting/fixed-issues.html)
+- [Lightroom API](https://developer.adobe.com/lightroom/lightroom-api-docs/api)
+- [Upstream Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) — README, `RELEASE_NOTES.md`, `server/src/tool-contracts.ts`, `plugin/spec/`
+- [PHLEARN: Claude con Photoshop y Lightroom](https://phlearn.com/magazine/how-to-use-claude-with-photoshop) — confirmación en escenario de MAX de que Lightroom queda fuera del MCP local
