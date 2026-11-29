@@ -19,12 +19,21 @@ interface Pair {
   client: Client;
 }
 
-async function connect(opts: { ready?: boolean; call?: CallFn } = {}): Promise<Pair> {
+async function connect(opts: {
+  ready?: boolean;
+  call?: CallFn;
+  readOnly?: string;
+  toolsets?: string;
+  allowModelConfirm?: string;
+} = {}): Promise<Pair> {
   const server = createMcpServer({
     isReady: () => opts.ready ?? true,
     dispatcher: {
       call: opts.call ?? (async () => ({ id: 'x', result: null })),
     },
+    readOnly: opts.readOnly,
+    toolsets: opts.toolsets,
+    allowModelConfirm: opts.allowModelConfirm,
   });
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -157,6 +166,168 @@ describe('createMcpServer', () => {
       const result = asToolResult(await pair.client.callTool({ name: 'list_collections', arguments: {} }));
       expect(result.isError).toBe(true);
       expect((result.content[0] as { type: "text"; text: string }).text).toBe('raw string error');
+    });
+  });
+
+  describe('session policy — read-only', () => {
+    it('lists only read tools', async () => {
+      pair = await connect({ readOnly: '1' });
+      const { tools } = await pair.client.listTools();
+      expect(tools.length).toBeGreaterThan(0);
+      expect(tools.length).toBeLessThan(56);
+      expect(tools.map((t) => t.name)).toContain('search_photos');
+      expect(tools.map((t) => t.name)).not.toContain('set_develop_settings');
+    });
+
+    it('rejects a write before it reaches the dispatcher', async () => {
+      let called = false;
+      pair = await connect({
+        readOnly: 'true',
+        call: async () => { called = true; return { id: '1', result: null }; },
+      });
+      const result = asToolResult(await pair.client.callTool({
+        name: 'set_develop_settings',
+        arguments: { photo_id: 914, settings: { Exposure: 0.5 } },
+      }));
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as { type: "text"; text: string }).text).toContain('LIGHTROOM_MCP_READ_ONLY');
+      expect(called).toBe(false);
+    });
+
+    it('still allows read tools', async () => {
+      let called = false;
+      pair = await connect({
+        readOnly: '1',
+        call: async () => { called = true; return { id: '1', result: { ok: true } }; },
+      });
+      const result = asToolResult(await pair.client.callTool({ name: 'search_photos', arguments: {} }));
+      expect(result.isError).toBeFalsy();
+      expect(called).toBe(true);
+    });
+
+    it('fails startup on an invalid value', () => {
+      expect(() => createMcpServer({
+        isReady: () => true,
+        dispatcher: { call: async () => ({ id: 'x', result: null }) },
+        readOnly: 'yes',
+      })).toThrow(/LIGHTROOM_MCP_READ_ONLY has invalid value/);
+    });
+  });
+
+  describe('session policy — toolsets', () => {
+    it('lists only the enabled toolsets, with core always present', async () => {
+      pair = await connect({ toolsets: 'masks' });
+      const names = (await pair.client.listTools()).tools.map((t) => t.name);
+      expect(names).toContain('search_photos');
+      expect(names).toContain('add_ai_mask');
+      expect(names).not.toContain('set_develop_settings');
+    });
+
+    it('rejects a disabled tool without dispatching it', async () => {
+      let called = false;
+      pair = await connect({
+        toolsets: 'core',
+        call: async () => { called = true; return { id: '1', result: null }; },
+      });
+      const result = asToolResult(await pair.client.callTool({
+        name: 'add_ai_mask',
+        arguments: { photo_ids: [914] },
+      }));
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as { type: "text"; text: string }).text).toContain('LIGHTROOM_MCP_TOOLSETS');
+      expect(called).toBe(false);
+    });
+
+    it('rejects an unknown tool name', async () => {
+      pair = await connect();
+      const result = asToolResult(await pair.client.callTool({ name: 'not_a_tool', arguments: {} }));
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as { type: "text"; text: string }).text).toContain('Unknown tool');
+    });
+  });
+
+  describe('session policy — destructive confirmation', () => {
+    it('refuses a destructive call when this client has no elicitation', async () => {
+      let called = false;
+      pair = await connect({
+        call: async () => { called = true; return { id: '1', result: null }; },
+      });
+      const result = asToolResult(await pair.client.callTool({
+        name: 'reset_develop',
+        arguments: { photo_id: 914 },
+      }));
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as { type: "text"; text: string }).text).toContain('does not support elicitation');
+      expect(called).toBe(false);
+    });
+
+    it('the explicit opt-in lets it through', async () => {
+      let called = false;
+      pair = await connect({
+        allowModelConfirm: '1',
+        call: async () => { called = true; return { id: '1', result: { removed: true } }; },
+      });
+      const result = asToolResult(await pair.client.callTool({
+        name: 'reset_develop',
+        arguments: { photo_id: 914 },
+      }));
+      expect(result.isError).toBeFalsy();
+      expect(called).toBe(true);
+    });
+
+    it('asks the user through elicitation when the client declares support', async () => {
+      let called = false;
+      const server = createMcpServer({
+        isReady: () => true,
+        dispatcher: { call: async () => { called = true; return { id: '1', result: { ok: true } }; } },
+      });
+      const client = new Client(
+        { name: 'eliciting-client', version: '1.0.0' },
+        { capabilities: { elicitation: {} } },
+      );
+      client.setRequestHandler('elicitation/create', async () => ({
+        action: 'accept',
+        content: { confirm: true },
+      }));
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+      const result = asToolResult(await client.callTool({
+        name: 'reset_develop',
+        arguments: { photo_id: 914 },
+      }));
+      expect(result.isError).toBeFalsy();
+      expect(called).toBe(true);
+      await client.close();
+      await server.close();
+    });
+
+    // The 2026-07-28 input_required branch is covered in confirmation.test.ts.
+    // This server connects a low-level Server over stdio without server/discover,
+    // so a stdio client negotiates the 2025 era and takes the elicitInput branch.
+    it('a declined elicitation never reaches the dispatcher', async () => {
+      let called = false;
+      const server = createMcpServer({
+        isReady: () => true,
+        dispatcher: { call: async () => { called = true; return { id: '1', result: { ok: true } }; } },
+      });
+      const client = new Client(
+        { name: 'declining-client', version: '1.0.0' },
+        { capabilities: { elicitation: {} } },
+      );
+      client.setRequestHandler('elicitation/create', async () => ({ action: 'decline' }));
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+      const result = asToolResult(await client.callTool({
+        name: 'reset_develop',
+        arguments: { photo_id: 914 },
+      }));
+      expect(result.isError).toBe(true);
+      expect((result.content[0] as { type: "text"; text: string }).text).toContain('declined or cancelled');
+      expect(called).toBe(false);
+      await client.close();
+      await server.close();
     });
   });
 });

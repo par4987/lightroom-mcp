@@ -382,11 +382,26 @@ El plugin abre dos sockets `LrSocket` en localhost (58763 pedidos / 58764 respue
 | `LIGHTROOM_MCP_RESPONSE_PORT` | `58764` | Puerto de respuestas del plugin. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Archivo del token de autenticación. |
 | `LIGHTROOM_MCP_TOOLS` | `all` | Subconjunto de herramientas expuestas, separadas por comas (útil para clientes/mo­delos con presupuesto de contexto ajustado, p. ej. el harness de DeepSeek). |
+| `LIGHTROOM_MCP_READ_ONLY` | `false` | `true`/`1` expone y acepta **solo** herramientas de lectura. Las escrituras se rechazan antes de llegar al plugin, incluso si vienen de otro bridge. |
+| `LIGHTROOM_MCP_TOOLSETS` | `all` | `core`, `develop`, `masks` (separados por comas o `all`). `core` siempre está incluido. Es un filtro reduccionista: el default sigue siendo `all` para no romper instalaciones existentes. |
+| `LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM` | `false` | `true`/`1` permite que el modelo confirme las 4 herramientas destructivas con `confirm: true`. **Por defecto no**: si el cliente no soporta elicitation, la escritura se rechaza. |
 | `LIGHTROOM_MCP_LOCK_WAIT_MS` | `15000` | Cuánto espera una instancia nueva a que la anterior libere el candado de puertos antes de rendirse (reinicio del cliente, probe efímero). |
 | `LIGHTROOM_MCP_HANDSHAKE_TIMEOUT_MS` | `5000` | Ventana para que el cliente MCP complete el handshake tras arrancar. Si nadie lo hace, el puente se cierra solo y libera el plugin (mata los "probe zombies" de clientes como Claude Desktop). `0` lo desactiva. |
 | `LIGHTROOM_MCP_IDLE_YIELD_MS` | `600000` | Inactividad del cliente (sin ningún mensaje) a partir de la cual un puente **en uso** acepta cederle el candado a una instancia nueva que lo pida. `0` desactiva la cesión. |
 | `LIGHTROOM_MCP_PROBE_YIELD_MS` | `10000` | Igual que el anterior, pero para un puente al que su cliente nunca le pidió una herramienta (probes/sondeos): cede mucho antes. |
 | `LIGHTROOM_MCP_PLUGIN_DOWN_EXIT_MS` | `600000` | Si el plugin estuvo desconectado este tiempo (habiendo conectado antes), el puente se cierra solo para no retener el candado siendo inútil. `0` lo desactiva. |
+
+### Confirmación de escrituras destructivas
+
+`reset_develop`, `clear_spots`, `remove_mask` y `remove_from_catalog` pueden quitar trabajo ya existente. Antes bastaba con que el modelo mandara `confirm: true`: nadie te lo preguntaba a vos. Ahora:
+
+1. Si el cliente declara capacidad de **elicitation**, el servidor te pregunta en un diálogo y solo sigue con un `confirm: true` **tuyo**. Un decline/cancel equivale a rechazar; el estado de la confirmación va firmado (HMAC) y ligado a la herramienta y a sus argumentos, así que no se puede replayar.
+2. Si el cliente **no** soporta elicitation (caso típico), la herramienta se rechaza antes de despachar nada, con un mensaje que explica cómo habilitarla.
+3. Si querés que el modelo confirme por vos, seteá `LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM=1`. Es un opt-in explícito: la guardia del plugin (`confirm: true`) sigue vigente, pero la decisión ya la tomó el modelo.
+
+Los valores inválidos en estas tres variables hacen que el servidor **falle al arrancar**, en vez de otorgar acceso de escritura por un typo. Los cambios requieren reiniciar el cliente.
+
+`LIGHTROOM_MCP_READ_ONLY=true` es la opción más fuerte: además de rechazar escrituras, **no las lista**, así que el modelo ni siquiera ve herramientas que puedan borrar. `LIGHTROOM_MCP_TOOLSETS` es ortogonal y se puede combinar (p. ej. `core,masks` para ver solo catálogo y máscaras).
 
 Si cambiás puertos del lado del servidor, cambialos también en el **Administrador de complementos** para que coincidan.
 

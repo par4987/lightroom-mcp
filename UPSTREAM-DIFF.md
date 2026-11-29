@@ -85,6 +85,12 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 
 ## Plan de cherry-pick
 
+**Estado de la fase 1 (2026-11-29):** implementada. `LIGHTROOM_MCP_READ_ONLY` (default `false`) y `LIGHTROOM_MCP_TOOLSETS` (`core|develop|masks|all`, default `all`, `core` siempre incluido) filtran `tools/list` **y** rechazan el dispatch de herramientas no publicadas. A diferencia del upstream, el default sigue siendo `all`: pasar a `core` por defecto habría roto cada instalación existente. Las 56 herramientas quedaron clasificadas en un mapa con un test que falla si aparece una nueva sin clasificar.
+
+Para las 4 herramientas destructivas (`reset_develop`, `clear_spots`, `remove_mask`, `remove_from_catalog`): si el cliente declara elicitation, el servidor pide confirmación al usuario —en 2025-era vía `elicitInput`, en 2026-era vía `inputRequired`, con `requestState` firmado con HMAC y ligado a herramienta+argumentos—; un decline/cancel nunca ejecuta. Si el cliente **no** declara elicitation, la escritura se rechaza antes del dispatch con un mensaje accionable. `LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM=1` es el opt-in explícito que devuelve el comportamiento anterior (el modelo confirma con `confirm: true`), con la guardia del plugin todavía vigente. Los tres switches son estrictos: un valor inválido falla el arranque.
+
+Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `server/discover`, así que por ahora la era negociada es 2025 y la ruta real es `elicitInput`; la rama `inputRequired` queda cubierta por tests unitarios y lista para cuando se migre a `serveStdio`.
+
 | Fase | Cambio | Criterio de aceptación |
 | --- | --- | --- |
 | 1 | Modo solo lectura + toolsets + resolver la elicitation de las 4 herramientas destructivas | Un host sin `elicitation` no puede ejecutar una escritura sin confirmación humana; `READ_ONLY` bloquea antes del dispatch. |

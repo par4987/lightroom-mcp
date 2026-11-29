@@ -1,5 +1,6 @@
 import type { Tool } from "@modelcontextprotocol/server";
 import { TOOL_CONTRACTS, annotationsFor, outputSchemaFor, type JsonSchema } from "./tool-contracts.js";
+import { toolEnabled, type Toolset } from "./toolsets.js";
 
 /**
  * `Tool["inputSchema"]` inlines the SDK's recursive JSONValue union, and
@@ -84,9 +85,30 @@ export function selectToolDefinitions(
   return selected;
 }
 
+/** Session-level narrowing applied after the explicit LIGHTROOM_MCP_TOOLS filter. */
+export interface ToolVisibility {
+  toolsets?: ReadonlySet<Toolset>;
+  readOnly?: boolean;
+}
+
 export function listToolsHandler(
   toolFilterRaw?: string,
   onWarning?: (message: string) => void,
+  visibility: ToolVisibility = {},
 ): { tools: Tool[] } {
-  return { tools: selectToolDefinitions(toolFilterRaw, onWarning) };
+  const selected = selectToolDefinitions(toolFilterRaw, onWarning);
+  if (visibility.toolsets === undefined && visibility.readOnly !== true) {
+    return { tools: selected };
+  }
+  return {
+    tools: selected.filter((tool) => {
+      if (visibility.toolsets !== undefined && !toolEnabled(tool.name, visibility.toolsets)) {
+        return false;
+      }
+      if (visibility.readOnly === true && tool.annotations?.readOnlyHint !== true) {
+        return false;
+      }
+      return true;
+    }),
+  };
 }

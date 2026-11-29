@@ -13,6 +13,10 @@ ENV
   LIGHTROOM_MCP_REQUEST_PORT   plugin request port  (default 58763)
   LIGHTROOM_MCP_RESPONSE_PORT  plugin response port (default 58764)
   LIGHTROOM_MCP_TOKEN_PATH     auth token file      (default ~/.config/lightroom-mcp/token)
+  LIGHTROOM_MCP_READ_ONLY      true|1: read tools only (default false)
+  LIGHTROOM_MCP_TOOLSETS       core,develop,masks   (default all; core always on)
+  LIGHTROOM_MCP_TOOLS          comma-separated tool names (default all)
+  LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM  true|1: let the model confirm destructive calls (default false)
 `;
 
 export function parseCli(argv: string[]): ParsedCli {
