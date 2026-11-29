@@ -403,6 +403,12 @@ Los valores inválidos en estas tres variables hacen que el servidor **falle al 
 
 `LIGHTROOM_MCP_READ_ONLY=true` es la opción más fuerte: además de rechazar escrituras, **no las lista**, así que el modelo ni siquiera ve herramientas que puedan borrar. `LIGHTROOM_MCP_TOOLSETS` es ortogonal y se puede combinar (p. ej. `core,masks` para ver solo catálogo y máscaras).
 
+### Escrituras de máscaras y borrado del catálogo
+
+Toda escritura de `MaskGroupBasedCorrections` pasa por un guard común (`GuardedMaskWrite.lua`): solo escribe en LrC **15.6 o 16.0.x** (cubre 16.0.1), valida el formato de las máscaras existentes y de las nuevas, vuelve a leer hasta 3 s y **revierte automáticamente** si Lightroom no conservó lo escrito. Si una foto tiene máscaras en un formato no reconocido, la escritura se rechaza sin tocarla. Los tipos de máscara que Adobe agregue en el futuro se comparan antes/después en vez de rechazarse. Si la reversión falla, el mensaje lo dice explícitamente y conviene revisar la foto en Develop.
+
+`remove_from_catalog` sigue siendo Windows-only porque el SDK no permite borrar entradas y usamos el comando Remove de Lightroom por teclado. Antes de enviar teclas captura tu módulo, fuentes, foto activa y selección; reintenta la selección hasta 30 s, la verifica de nuevo justo antes de borrar y restaura la vista al terminar (también si falla). Si la selección no estabiliza, **no se envía ninguna tecla**. La respuesta incluye `selection_restored`.
+
 Si cambiás puertos del lado del servidor, cambialos también en el **Administrador de complementos** para que coincidan.
 
 ## Solución de problemas

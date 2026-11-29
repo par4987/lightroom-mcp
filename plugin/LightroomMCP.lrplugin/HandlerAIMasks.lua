@@ -8,6 +8,7 @@ local LrFileUtils = import 'LrFileUtils'
 local PhotoLookup = require 'PhotoLookup'
 local MaskSummary = require 'MaskSummary'
 local Corrections = require 'Corrections'
+local GuardedMaskWrite = require 'GuardedMaskWrite'
 local Log = require 'Log'
 
 local AIMaskHandler = {}
@@ -710,23 +711,24 @@ function AIMaskHandler.addAIMask(args)
                 local adjOk = false
                 local adjErr = ""
                 LrTasks.startAsyncTask(function()
-                    adjOk, adjErr = pcall(function()
-                        catalog:withWriteAccessDo("MCP AI Mask", function()
-                            local corrections = readCorrections(entry.photo_object)
-                            local target = findCorrectionByMaskId(corrections, entry.mask_id)
-                            if not target then
-                                error("mask " .. tostring(entry.mask_id)
-                                    .. " is not among the photo's corrections")
-                            end
-                            for _, adj in ipairs(adjustments) do
-                                local v = clampRange(adj.value, adj.min, adj.max)
-                                target[adj.key] = adj.ev and v or (v / 100)
-                            end
-                            entry.photo_object:applyDevelopSettings({
-                                EnableMaskGroupBasedCorrections = true,
-                                MaskGroupBasedCorrections = corrections,
-                            }, "MCP AI Mask")
-                        end)
+                    -- LrTasks.pcall, not pcall: the guard polls read-back with
+                    -- LrTasks.sleep, which a plain C-level pcall would refuse.
+                    adjOk, adjErr = LrTasks.pcall(function()
+                        GuardedMaskWrite.apply(catalog, entry.photo_object, {
+                            description = "MCP AI Mask",
+                            build = function(previous)
+                                local target = findCorrectionByMaskId(previous, entry.mask_id)
+                                if not target then
+                                    error("mask " .. tostring(entry.mask_id)
+                                        .. " is not among the photo's corrections")
+                                end
+                                for _, adj in ipairs(adjustments) do
+                                    local v = clampRange(adj.value, adj.min, adj.max)
+                                    target[adj.key] = adj.ev and v or (v / 100)
+                                end
+                                return previous
+                            end,
+                        })
                     end)
                     adjDone = true
                 end)
@@ -878,23 +880,22 @@ function AIMaskHandler.addRangeMask(args)
                 local adjOk = false
                 local adjErr = ""
                 LrTasks.startAsyncTask(function()
-                    adjOk, adjErr = pcall(function()
-                        catalog:withWriteAccessDo("MCP Range Mask", function()
-                            local corrections = readCorrections(entry.photo_object)
-                            local target = findCorrectionByMaskId(corrections, entry.mask_id)
-                            if not target then
-                                error("mask " .. tostring(entry.mask_id)
-                                    .. " is not among the photo's corrections")
-                            end
-                            for _, adj in ipairs(adjustments) do
-                                local v = clampRange(adj.value, adj.min, adj.max)
-                                target[adj.key] = adj.ev and v or (v / 100)
-                            end
-                            entry.photo_object:applyDevelopSettings({
-                                EnableMaskGroupBasedCorrections = true,
-                                MaskGroupBasedCorrections = corrections,
-                            }, "MCP Range Mask")
-                        end)
+                    adjOk, adjErr = LrTasks.pcall(function()
+                        GuardedMaskWrite.apply(catalog, entry.photo_object, {
+                            description = "MCP Range Mask",
+                            build = function(previous)
+                                local target = findCorrectionByMaskId(previous, entry.mask_id)
+                                if not target then
+                                    error("mask " .. tostring(entry.mask_id)
+                                        .. " is not among the photo's corrections")
+                                end
+                                for _, adj in ipairs(adjustments) do
+                                    local v = clampRange(adj.value, adj.min, adj.max)
+                                    target[adj.key] = adj.ev and v or (v / 100)
+                                end
+                                return previous
+                            end,
+                        })
                     end)
                     adjDone = true
                 end)

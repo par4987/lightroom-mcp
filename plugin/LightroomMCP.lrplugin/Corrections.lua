@@ -1,5 +1,7 @@
 local LrTasks = import 'LrTasks'
 
+local GuardedMaskWrite = require 'GuardedMaskWrite'
+
 -- Shared access to MaskGroupBasedCorrections, the develop setting where
 -- Lightroom Classic 11+ stores every local adjustment -- gradients, radials,
 -- range masks and AI selections alike.
@@ -73,12 +75,15 @@ function Corrections.flatten(corrections)
 end
 
 function Corrections.write(catalog, photo, corrections, historyName)
-    catalog:withWriteAccessDo(historyName or "Update Local Adjustments", function()
-        photo:applyDevelopSettings({
-            EnableMaskGroupBasedCorrections = true,
-            MaskGroupBasedCorrections = corrections,
-        }, historyName or "MCP Update Local Adjustments")
-    end)
+    -- All direct mask-table writes now go through the same guard: tested
+    -- Lightroom version, format validation, read-back and rollback. The
+    -- caller's `corrections` is already built from its own pre-read, so the
+    -- build callback simply returns it.
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = historyName or "MCP Update Local Adjustments",
+        build = function() return corrections end,
+        recompute = function(target) return Corrections.forceRecompute(target) end,
+    })
 end
 
 function Corrections.forceRecompute(photo)

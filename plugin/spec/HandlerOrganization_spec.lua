@@ -52,9 +52,51 @@ describe("SendKeys helpers guard execute correctly", function()
     end
 end)
 
+local realPcall = pcall
+
 local function setup(opts)
     opts = opts or {}
     local catalog = helper.fakeCatalog(opts)
+
+    -- UI state the removal handler captures/restores: module, active sources,
+    -- active photo and selection. Keeping it here (not in spec_helper) means
+    -- existing specs keep their original defaults and new mocks are opt-in.
+    local ui = {
+        module = opts.module or "library",
+        switches = {},
+        gridCalls = 0,
+        active = opts.active or nil,
+        selection = opts.targetPhotos or {},
+        sources = opts.sources or {},
+        sourceCalls = {},
+        folders = {},
+        executes = {},
+        sleeps = 0,
+    }
+    catalog.__ui = ui
+    catalog.kAllPhotos = opts.kAllPhotos or "__all_photos__"
+    catalog.getActiveSources = function() return ui.sources end
+    catalog.setActiveSources = function(_, sources)
+        table.insert(ui.sourceCalls, sources)
+        ui.sources = sources
+    end
+    catalog.getActiveSourcesHistory = function() return ui.sourceCalls end
+    catalog.getTargetPhoto = function() return ui.active end
+    catalog.getTargetPhotos = function() return ui.selection end
+    catalog.getFolderByPath = function(_, path)
+        if not ui.folders[path] then ui.folders[path] = helper.fakeFolder({ path = path }) end
+        return ui.folders[path]
+    end
+    -- Simulate Lightroom having removed the photos: fakeCatalog closes over
+    -- its photo array, so mutate that same array in place.
+    catalog.__removePhotos = function(_, removed)
+        local gone = {}
+        for _, photo in ipairs(removed) do gone[photo] = true end
+        local all = catalog.getAllPhotos(catalog)
+        for i = #all, 1, -1 do
+            if gone[all[i]] then table.remove(all, i) end
+        end
+    end
 
     -- setFlags drives LrSelection, which acts on whatever the catalog's UI
     -- selection currently holds. Track that selection so the mock flags the
@@ -64,6 +106,13 @@ local function setup(opts)
     catalog.setSelectedPhotos = function(self, active, selected)
         currentSelection = selected or {}
         originalSetSelected(self, active, selected)
+        if opts.selectionNeverSticks then
+            -- Simulate Lightroom silently dropping the selection (large
+            -- source still loading): no key is ever sent in this state.
+            ui.active, ui.selection = nil, {}
+        else
+            ui.active, ui.selection = active, selected or {}
+        end
     end
     local selectionCommands = { pick = 1, reject = -1, none = 0 }
     local function applyFlagToCurrentSelection(value)
@@ -74,19 +123,50 @@ local function setup(opts)
 
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
+        LrApplicationView = {
+            getCurrentModuleName = function() return ui.module end,
+            -- Called with '.' (LrApplicationView.switchToModule(name)), not ':'.
+            switchToModule = function(name)
+                table.insert(ui.switches, name)
+                if opts.failRestoreSwitch and #ui.switches > 1 then
+                    error("view restore failed")
+                end
+                ui.module = name
+            end,
+            gridView = function() ui.gridCalls = ui.gridCalls + 1 end,
+        },
         LrSelection = {
             flagAsPick = function() applyFlagToCurrentSelection(selectionCommands.pick) end,
             flagAsReject = function() applyFlagToCurrentSelection(selectionCommands.reject) end,
             removeFlag = function() applyFlagToCurrentSelection(selectionCommands.none) end,
+            selectNone = function() ui.active, ui.selection = nil, {} end,
         },
         LrTasks = {
             -- The handler drives Lightroom's Remove command by sending keys to
             -- its window; in the test env there is no window, so sleep is a
             -- no-op and execute is never reached (the OS gate fires first).
-            sleep = function() end,
+            sleep = function()
+                ui.sleeps = ui.sleeps + 1
+                if opts.onSleep then opts.onSleep(ui) end
+            end,
+            -- Yieldable in the SDK; a plain pcall would refuse LrTasks.execute.
+            pcall = function(fn, ...) return realPcall(fn, ...) end,
+            execute = function(command)
+                table.insert(ui.executes, command)
+                if opts.onExecute then opts.onExecute(command) end
+                return true
+            end,
         },
-        LrPathUtils = { getStandardFilePath = function() return "tmp" end, child = function(_, a, b) return a .. "/" .. b end },
-        LrFileUtils = { delete = function() end },
+        LrPathUtils = {
+            getStandardFilePath = function() return "tmp" end,
+            -- Called with '.' as LrPathUtils.child(dir, name), not ':'.
+            child = function(a, b) return a .. "/" .. b end,
+            parent = function(path) return path:match("^(.*)[\\/][^\\/]+$") end,
+        },
+        LrFileUtils = {
+            delete = function() end,
+            exists = function() return opts.mountKind or "directory" end,
+        },
         LrLogger = helper.defaultLrLogger(),
     })
     package.loaded.HandlerOrganization = nil
@@ -248,13 +328,21 @@ describe("HandlerOrganization.setFlags", function()
         local catalog = helper.fakeCatalog({ photos = { p1 } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
+            -- HandlerOrganization imports the view module at load time now;
+            -- setFlags never calls it, but the import still needs a mock.
+            LrApplicationView = {
+                getCurrentModuleName = function() return "library" end,
+                switchToModule = function() end,
+                gridView = function() end,
+            },
             LrSelection = {
                 flagAsPick = function() end,
                 flagAsReject = function() end,
                 removeFlag = function() end,
+                selectNone = function() end,
             },
             LrTasks = { sleep = function() end },
-            LrPathUtils = { getStandardFilePath = function() return "tmp" end, child = function(_, a, b) return a .. "/" .. b end },
+            LrPathUtils = { getStandardFilePath = function() return "tmp" end, child = function(a, b) return a .. "/" .. b end },
             LrFileUtils = { delete = function() end },
             LrLogger = helper.defaultLrLogger(),
         })
@@ -664,5 +752,145 @@ describe("HandlerOrganization.removeFromCatalog", function()
         -- panel held the keyboard focus and silently does nothing.
         assert.is_not_nil(string.find(Handler.REMOVE_KEYS[1], "SendKeys%('g'%)", 1))
         assert.is_nil(string.find(Handler.REMOVE_KEYS[1], "BACKSPACE"))
+    end)
+
+    -- The SendKeys helper writes a PowerShell script and polls a result file.
+    -- Stub just those two files so a spec can prove whether keys went out,
+    -- without touching the real filesystem. WIN_ENV stays nil outside the
+    -- tests that explicitly turn it on.
+    local restoreOpen
+    local function stubRemoveResult(content, writes)
+        local realOpen = io.open
+        io.open = function(path, mode)
+            local p = tostring(path)
+            if mode == "w" and p:find("remove.ps1", 1, true) then
+                if writes then table.insert(writes, p) end
+                return { write = function() end, close = function() end }
+            end
+            if mode == "r" and p:find("remove.result", 1, true) then
+                return { read = function() return content end, close = function() end }
+            end
+            return realOpen(path, mode)
+        end
+        restoreOpen = function() io.open = realOpen end
+    end
+
+    after_each(function()
+        _G.WIN_ENV = nil
+        if restoreOpen then
+            restoreOpen()
+            restoreOpen = nil
+        end
+    end)
+
+    it("aborts before sending keys when the selection never stabilises", function()
+        -- Upstream retry contract: 30 s at 2 s intervals, then fail loudly.
+        -- WIN_ENV is on here precisely so a bug that reaches SendKeys would
+        -- write the script/call execute and fail this spec.
+        local p1 = helper.fakePhoto({ id = "1", path = "/photos/a.jpg" })
+        local catalog, Handler = setup({
+            photos = { p1 },
+            selectionNeverSticks = true,
+        })
+        local ui = catalog.__ui
+        _G.WIN_ENV = true
+        local writes = {}
+        stubRemoveResult("keys-sent", writes)
+
+        assert.has_error(function()
+            Handler.removeFromCatalog({ photo_ids = { "1" }, confirm = true })
+        end, "nothing was removed")
+
+        assert.are.equal(0, #ui.executes, "no keys may be sent after a selection failure")
+        assert.are.equal(0, #writes, "no helper script may be written after a selection failure")
+        assert.is_true(ui.sleeps >= 15, "retries must be bounded (~30 s at 2 s)")
+        assert.is_not_nil(catalog.findPhotoByLocalIdentifier(catalog, "1"))
+    end)
+
+    it("switches to library grid, then restores module, sources and surviving selection on success", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/photos/a.jpg" })
+        local survivor = helper.fakePhoto({ id = "2", path = "/photos/b.jpg" })
+        local catalog
+        local catalogOut, Handler = setup({
+            photos = { p1, survivor },
+            module = "develop",
+            active = survivor,
+            targetPhotos = { survivor },
+            sources = { "previous-source" },
+            onExecute = function()
+                catalog.__removePhotos(catalog, { p1 })
+            end,
+        })
+        catalog = catalogOut
+        local ui = catalog.__ui
+        _G.WIN_ENV = true
+        stubRemoveResult("keys-sent")
+
+        local r = Handler.removeFromCatalog({ photo_ids = { "1" }, confirm = true })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.requested)
+        assert.are.same({}, r.still_present)
+        assert.is_true(r.selection_restored)
+        assert.are.equal(1, #ui.executes)
+        assert.are.equal("library", ui.switches[1])
+        assert.is_true(ui.gridCalls >= 1)
+        -- The view is put back after the removal, not left in Library grid.
+        assert.are.equal("develop", ui.module)
+        assert.are.equal("develop", ui.switches[#ui.switches])
+        assert.are.same({ "previous-source" }, ui.sources)
+        assert.are.equal(survivor, catalog.getTargetPhoto())
+        assert.are.same({ survivor }, catalog.getTargetPhotos())
+        assert.is_nil(catalog.findPhotoByLocalIdentifier(catalog, "1"))
+    end)
+
+    it("restores the view and reports the original error when the helper fails", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/photos/a.jpg" })
+        local catalog, Handler = setup({
+            photos = { p1 },
+            module = "develop",
+            active = p1,
+            targetPhotos = { p1 },
+        })
+        local ui = catalog.__ui
+        _G.WIN_ENV = true
+        stubRemoveResult("error: boom")
+
+        local ok, err = pcall(function()
+            Handler.removeFromCatalog({ photo_ids = { "1" }, confirm = true })
+        end)
+
+        assert.is_false(ok)
+        -- The removal failure is not hidden behind a restore failure.
+        assert.is_not_nil(tostring(err):find("remove helper failed: error: boom", 1, true))
+        assert.is_not_nil(tostring(err):find("The photos were NOT removed", 1, true))
+        assert.are.equal(1, #ui.executes)
+        assert.are.equal("develop", ui.module)
+        assert.are.equal(p1, catalog.getTargetPhoto())
+        assert.are.same({ p1 }, catalog.getTargetPhotos())
+        assert.is_not_nil(catalog.findPhotoByLocalIdentifier(catalog, "1"))
+    end)
+
+    it("does not mask a successful removal when restoring the view fails", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/photos/a.jpg" })
+        local catalog
+        local catalogOut, Handler = setup({
+            photos = { p1 },
+            module = "develop",
+            failRestoreSwitch = true,
+            onExecute = function()
+                catalog.__removePhotos(catalog, { p1 })
+            end,
+        })
+        catalog = catalogOut
+        _G.WIN_ENV = true
+        stubRemoveResult("keys-sent")
+
+        local r = Handler.removeFromCatalog({ photo_ids = { "1" }, confirm = true })
+
+        assert.is_true(r.success, "the removal happened and stays a success")
+        assert.is_false(r.selection_restored)
+        assert.is_not_nil(tostring(r.warning):find("could not be restored", 1, true))
+        assert.is_nil(catalog.findPhotoByLocalIdentifier(catalog, "1"))
     end)
 end)

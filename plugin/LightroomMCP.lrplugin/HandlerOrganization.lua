@@ -1,4 +1,5 @@
 local LrApplication = import 'LrApplication'
+local LrApplicationView = import 'LrApplicationView'
 local LrSelection = import 'LrSelection'
 local LrTasks = import 'LrTasks'
 local LrPathUtils = import 'LrPathUtils'
@@ -908,6 +909,165 @@ local function sendRemoveKeys(photoCount)
     return { ok = false, error = "remove helper failed: " .. resultContent }
 end
 
+-- Lightroom drops a selection while a large source (All Photographs) is still
+-- loading, so selection is retried instead of trusted once. Bounded by an
+-- attempt counter, not by os.clock: sleep is a no-op in specs and the clock can
+-- jump in Lightroom, but the loop still ends.
+-- Adapted from the upstream Automaat/lightroom-mcp handler, which retries for
+-- 30 s at 2 s intervals; our removal mechanism stays the SendKeys helper above.
+local REMOVE_SELECT_TIMEOUT_SECONDS = 30
+local REMOVE_SELECT_RETRY_SECONDS = 2
+local REMOVE_RESTORE_TIMEOUT_SECONDS = 10
+local REMOVE_POLL_SECONDS = 0.2
+
+-- The active photo AND the whole selection must match, exactly. A partial
+-- selection is dangerous here: the removal key would act on fewer photos than
+-- the caller asked for (or on a different one).
+local function sameSelection(catalog, photos)
+    if catalog:getTargetPhoto() ~= photos[1] then return false end
+    local expected = {}
+    for _, photo in ipairs(photos) do expected[photo] = true end
+    local actual = catalog:getTargetPhotos() or {}
+    if #actual ~= #photos then return false end
+    for _, photo in ipairs(actual) do
+        if not expected[photo] then return false end
+        expected[photo] = nil
+    end
+    return next(expected) == nil
+end
+
+local function retryUntil(done, action, timeoutSeconds, intervalSeconds)
+    local elapsed = 0
+    while elapsed <= timeoutSeconds do
+        if done() then return true end
+        action()
+        if done() then return true end
+        if elapsed + intervalSeconds > timeoutSeconds then break end
+        LrTasks.sleep(intervalSeconds)
+        elapsed = elapsed + intervalSeconds
+    end
+    return done()
+end
+
+local function selectExactly(catalog, photos)
+    return retryUntil(
+        function() return sameSelection(catalog, photos) end,
+        function() catalog:setSelectedPhotos(photos[1], photos) end,
+        REMOVE_SELECT_TIMEOUT_SECONDS, REMOVE_SELECT_RETRY_SECONDS)
+end
+
+-- Keep the user's current source when it already shows every requested photo.
+-- `getPhotos(true)` covers folders (including subfolders) and collections; the
+-- All Photographs sentinel needs no querying at all.
+local function sourcesCoverPhotos(catalog, sources, photos)
+    if type(sources) ~= "table" or #sources == 0 then return false end
+    local wanted = {}
+    for _, photo in ipairs(photos) do wanted[photo] = true end
+    local found = 0
+    for _, source in ipairs(sources) do
+        if source == catalog.kAllPhotos then return true end
+        local ok, sourcePhotos = LrTasks.pcall(function() return source:getPhotos(true) end)
+        if not ok or type(sourcePhotos) ~= "table" then return false end
+        for _, photo in ipairs(sourcePhotos) do
+            if wanted[photo] then
+                wanted[photo] = nil
+                found = found + 1
+                if found == #photos then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- Conservative local equivalent of upstream PhotoSources.foldersOrAll: use the
+-- documented 'path' raw metadata (the SDK does not document a 'folder' object
+-- key) and resolve each parent through the catalog. A missing/unmounted folder
+-- is rejected rather than activated, because Lightroom then opens a modal
+-- alert that blocks the plugin. Returns nil when the folders cannot be
+-- determined with confidence; the caller then leaves the sources untouched.
+local function foldersForPhotos(catalog, photos)
+    local folders, seen = {}, {}
+    for _, photo in ipairs(photos) do
+        local ok, path = LrTasks.pcall(function() return photo:getRawMetadata('path') end)
+        if not ok or type(path) ~= "string" then return nil end
+        local parent = LrPathUtils.parent(path)
+        if type(parent) ~= "string" then return nil end
+        if not seen[parent] then
+            local existsOk, kind = LrTasks.pcall(LrFileUtils.exists, parent)
+            if not existsOk or kind ~= "directory" then return nil end
+            local foundOk, folder = LrTasks.pcall(function()
+                return catalog:getFolderByPath(parent)
+            end)
+            if not foundOk or not folder then return nil end
+            seen[parent] = true
+            folders[#folders + 1] = folder
+        end
+    end
+    return folders
+end
+
+local function sourcesForPhotos(catalog, currentSources, photos)
+    if sourcesCoverPhotos(catalog, currentSources, photos) then
+        return currentSources, false
+    end
+    local folders = foldersForPhotos(catalog, photos)
+    if folders then return folders, true end
+    if catalog.kAllPhotos then return { catalog.kAllPhotos }, true end
+    -- Cannot resolve a safe source: do NOT change the user's sources. The 'g'
+    -- key sent by the helper still puts the grid in focus.
+    return nil, false
+end
+
+-- Re-resolve by local identifier so only photos still in the catalog are
+-- selected again after the removal.
+local function survivingSelection(catalog, selection)
+    if #selection == 0 then return {} end
+    local ids = {}
+    for _, photo in ipairs(selection) do table.insert(ids, tostring(photo.localIdentifier)) end
+    local survivorsById = {}
+    catalog:withReadAccessDo(function()
+        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, ids)) do
+            if entry.photo then survivorsById[tostring(entry.id)] = entry.photo end
+        end
+    end)
+    local ordered = {}
+    for _, photo in ipairs(selection) do
+        local survivor = survivorsById[tostring(photo.localIdentifier)]
+        if survivor then table.insert(ordered, survivor) end
+    end
+    return ordered
+end
+
+local function restoreView(catalog, view)
+    catalog:setActiveSources(view.sources)
+    local survivors = survivingSelection(catalog, view.selection or {})
+    if #survivors > 0 then
+        local active = survivors[1]
+        for _, photo in ipairs(survivors) do
+            if view.active and tostring(photo.localIdentifier) == tostring(view.active.localIdentifier) then
+                active = photo
+            end
+        end
+        local ordered = { active }
+        for _, photo in ipairs(survivors) do
+            if photo ~= active then table.insert(ordered, photo) end
+        end
+        if not selectExactly(catalog, ordered) then
+            error("Lightroom did not restore the surviving selection")
+        end
+    else
+        if type(LrSelection.selectNone) == "function" then LrSelection.selectNone() end
+        if not retryUntil(function()
+            return catalog:getTargetPhoto() == nil and #(catalog:getTargetPhotos() or {}) == 0
+        end, function()
+            if type(LrSelection.selectNone) == "function" then LrSelection.selectNone() end
+        end, REMOVE_RESTORE_TIMEOUT_SECONDS, REMOVE_POLL_SECONDS) then
+            error("Lightroom did not restore the empty selection")
+        end
+    end
+    LrApplicationView.switchToModule(view.module)
+end
+
 function OrganizationHandler.removeFromCatalog(args)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
@@ -936,46 +1096,103 @@ function OrganizationHandler.removeFromCatalog(args)
         error("No photos matched photo_ids")
     end
 
-    -- The SDK cannot remove catalog entries; drive Lightroom's own command.
-    -- setSelectedPhotos yields to the UI thread, so it must stay OUTSIDE any
-    -- catalog access gate (same rule as flag_photo, issues #134/#124).
-    catalog:setSelectedPhotos(photos[1], photos)
-
-    local sent = sendRemoveKeys(#photos)
-    if not sent.ok then
-        error("remove_from_catalog could not drive Lightroom: " .. sent.error
-            .. ". The photos were NOT removed. Select them in Lightroom and press Delete manually, "
-            .. "or retry with Lightroom in the foreground.")
+    -- Capture the view BEFORE changing anything so it can be put back whether
+    -- the removal succeeds, fails at selection, or fails at the SendKeys gate.
+    local captured, viewOrError = LrTasks.pcall(function()
+        return {
+            module = LrApplicationView.getCurrentModuleName(),
+            sources = catalog:getActiveSources(),
+            active = catalog:getTargetPhoto(),
+            selection = catalog:getTargetPhotos() or {},
+        }
+    end)
+    local view = captured and viewOrError or nil
+    if not captured then
+        Log.warn("removeFromCatalog: could not capture the current view: " .. tostring(viewOrError))
     end
 
-    -- Give the catalog a beat to process the removal before re-resolving.
-    LrTasks.sleep(1)
+    -- Everything below may yield (setActiveSources/setSelectedPhotos/execute),
+    -- so it must be guarded by LrTasks.pcall, not plain pcall, and stay outside
+    -- any catalog access gate (same rule as flag_photo, issues #134/#124).
+    local ok, result = LrTasks.pcall(function()
+        LrApplicationView.switchToModule("library")
+        if type(LrApplicationView.gridView) == "function" then LrApplicationView.gridView() end
 
-    -- Verify: every id that resolved before must now be gone.
-    local stillPresent = {}
-    catalog:withReadAccessDo(function()
-        local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
-        for _, entry in ipairs(resolved) do
-            if entry.photo then
-                table.insert(stillPresent, tostring(entry.id))
-            end
+        local sources, sourcesChanged = sourcesForPhotos(catalog, view and view.sources, photos)
+        if sources then catalog:setActiveSources(sources) end
+        Log.info(string.format("removeFromCatalog: selecting %d photo(s) in %s",
+            #photos, sourcesChanged and "the photos' folders" or "the current source(s)"))
+
+        if not selectExactly(catalog, photos) then
+            error("Lightroom did not select exactly the requested photos; nothing was removed")
         end
+        -- Re-check immediately before sending keys: a late UI change must not
+        -- turn a targeted removal into a removal of whatever is selected now.
+        if LrApplicationView.getCurrentModuleName() ~= "library" or not sameSelection(catalog, photos) then
+            error("The selection changed; nothing was removed")
+        end
+
+        -- The SDK cannot remove catalog entries; drive Lightroom's own command.
+        local sent = sendRemoveKeys(#photos)
+        if not sent.ok then
+            error("remove_from_catalog could not drive Lightroom: " .. sent.error
+                .. ". The photos were NOT removed. Select them in Lightroom and press Delete manually, "
+                .. "or retry with Lightroom in the foreground.")
+        end
+
+        -- Give the catalog a beat to process the removal before re-resolving.
+        LrTasks.sleep(1)
+
+        -- Verify: every id that resolved before must now be gone.
+        local stillPresent = {}
+        catalog:withReadAccessDo(function()
+            local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+            for _, entry in ipairs(resolved) do
+                if entry.photo then
+                    table.insert(stillPresent, tostring(entry.id))
+                end
+            end
+        end)
+
+        Log.info(string.format("removeFromCatalog: %d removed, %d still present",
+            #photos - #stillPresent, #stillPresent))
+
+        local outcome = {
+            success = #stillPresent == 0,
+            requested = #photos,
+            still_present = stillPresent,
+            message = string.format("Removed %d photo(s) from the catalog",
+                #photos - #stillPresent),
+        }
+        if #stillPresent > 0 then
+            outcome.warning = "Some photos are still in the catalog: "
+                .. table.concat(stillPresent, ", ")
+                .. ". Re-run for those ids."
+        end
+        return outcome
     end)
 
-    Log.info(string.format("removeFromCatalog: %d removed, %d still present",
-        #photos - #stillPresent, #stillPresent))
+    -- Restore after BOTH outcomes. A restoration failure is reported, but it
+    -- never overwrites the removal's own result: a successful removal stays a
+    -- success with a warning, and a failed removal keeps its original error.
+    local restored, restoreError = false, "no view was captured"
+    if view then
+        restored, restoreError = LrTasks.pcall(restoreView, catalog, view)
+    end
 
-    local result = {
-        success = #stillPresent == 0,
-        requested = #photos,
-        still_present = stillPresent,
-        message = string.format("Removed %d photo(s) from the catalog",
-            #photos - #stillPresent),
-    }
-    if #stillPresent > 0 then
-        result.warning = "Some photos are still in the catalog: "
-            .. table.concat(stillPresent, ", ")
-            .. ". Re-run for those ids."
+    if not ok then
+        local message = tostring(result)
+        if not restored then
+            message = message .. "; could not restore the view: " .. tostring(restoreError)
+        end
+        error(message, 0)
+    end
+
+    result.selection_restored = restored
+    if not restored then
+        local note = "The photos were removed, but the previous module/sources/selection "
+            .. "could not be restored: " .. tostring(restoreError)
+        result.warning = result.warning and (result.warning .. " " .. note) or note
     end
     return result
 end

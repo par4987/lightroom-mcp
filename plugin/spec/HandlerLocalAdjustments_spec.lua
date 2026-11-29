@@ -28,9 +28,12 @@ local function setup(opts)
     -- inherit the template's identifiers.
     local seq = 0
     helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
+        LrApplication = {
+            activeCatalog = function() return catalog end,
+            versionTable = function() return { major = 16, minor = 0 } end,
+        },
         LrLogger = helper.defaultLrLogger(),
-        LrTasks = { sleep = function() end },
+        LrTasks = { sleep = function() end, pcall = pcall },
         LrUUID = {
             generateUUID = function()
                 seq = seq + 1
@@ -512,10 +515,15 @@ describe("HandlerLocalAdjustments.addLocalAdjustment", function()
         })
 
         assert.is_false(r.success)
+        assert.is_false(r.applied)
         assert.are.equal(0, r.masks_after)
         assert.is_true(r.verified_after_recompute)
+        -- The guard detects the mismatch after the forced recompute and rolls
+        -- the photo back to its (empty) previous mask set.
+        assert.is_true(r.restored)
         assert.are.equal(1, thumbnails)
-        assert.are.equal(3, reads)
+        assert.is_true(reads >= 3) -- pre-read, read-back poll(s), restore check
+        assert.is_not_nil(r.message:find("previous masks were restored", 1, true))
     end)
 
     it("reports when it could not force a recompute", function()
@@ -550,10 +558,13 @@ describe("HandlerLocalAdjustments.addLocalAdjustment", function()
 
         assert.is_false(r.success)
         assert.is_false(r.applied)
-        assert.are.equal(1, r.after_count)   -- the correction DID land
-        assert.are.equal(0, r.masks_after)   -- but the mask did not
-        assert.is_not_nil(r.message:find("discarded its mask", 1, true))
-        assert.is_not_nil(r.message:find("remove_all", 1, true))
+        -- Unlike the old check, the guard does not leave the broken correction
+        -- behind: it restores the previous (empty) mask table.
+        assert.are.equal(0, r.after_count)
+        assert.are.equal(0, r.masks_after)
+        assert.is_true(r.restored)
+        assert.is_not_nil(r.message:find("previous masks were restored", 1, true))
+        assert.is_not_nil(r.message:find("Draw one gradient/radial mask", 1, true))
     end)
 
     it("counts masks, not corrections, when deciding success", function()
@@ -590,7 +601,10 @@ describe("HandlerLocalAdjustments.addLocalAdjustment", function()
 
         assert.is_false(r.success)
         assert.is_false(r.applied)
-        assert.is_not_nil(r.message:find("did not accept", 1, true))
+        -- The photo had no masks before, so "restore" is trivially satisfied.
+        assert.is_true(r.restored)
+        assert.is_not_nil(r.message:find("did not keep the mask data", 1, true))
+        assert.is_not_nil(r.message:find("previous masks were restored", 1, true))
     end)
 
     it("validates input", function()

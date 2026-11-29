@@ -57,8 +57,8 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 **P0 — seguridad y compatibilidad**
 
 - `LIGHTROOM_MCP_READ_ONLY` y `LIGHTROOM_MCP_TOOLSETS=core|develop|masks|all`: ocultan y **rechazan** herramientas destructivas antes de que lleguen al plugin. Hoy nuestro único filtro es `LIGHTROOM_MCP_TOOLS` (lista de nombres) y no hay un modo solo lectura global. Encaja con la elicitation pendiente de las 4 herramientas destructivas: hoy `confirm: true` lo puede cruzar solo el modelo.
-- `GuardedMaskWrite.lua`: comprueba versión de LrC, versión de proceso y formato de máscaras antes de escribir, y revierte si la lectura no coincide. El upstream lo declara explícitamente para **LrC 15.6 y 16.0**. Escribir máscaras sin este guard en 16.x es el riesgo más alto para las ediciones del catálogo.
-- `remove_photos_from_catalog` con selección en la carpeta de origen, reintento de 30 s y restauración de módulo/selección.
+- `GuardedMaskWrite.lua`: comprueba versión de LrC y formato de máscaras antes de escribir, y revierte si la lectura no coincide. El upstream lo declara explícitamente para **LrC 15.6 y 16.0**. Escribir máscaras sin este guard en 16.x es el riesgo más alto para las ediciones del catálogo. **Adaptado en 3.2.7** (sin allowlist de versión de proceso —validamos la estructura real— y con tipos de máscara desconocidos tratados como opacos).
+- `remove_photos_from_catalog` con selección en la carpeta de origen, reintento de 30 s y restauración de módulo/selección. **Adaptado en 3.2.7** conservando nuestro helper SendKeys de Windows.
 
 **P1 — verificación del bucle de edición**
 
@@ -94,18 +94,22 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 | Fase | Cambio | Criterio de aceptación |
 | --- | --- | --- |
 | 1 | Modo solo lectura + toolsets + resolver la elicitation de las 4 herramientas destructivas | Un host sin `elicitation` no puede ejecutar una escritura sin confirmación humana; `READ_ONLY` bloquea antes del dispatch. |
-| 2 | Guard de máscaras para LrC 15.6/16.0 + duplicados/borrado de spots del upstream | Verificar la versión real de Classic instalada; revertir una escritura fallida de máscara sin tocar fotos de trabajo. |
+| 2 | Guard de máscaras para LrC 15.6/16.0 + refuerzo de `remove_from_catalog` | Verificar la versión real de Classic instalada; revertir una escritura fallida de máscara sin tocar fotos de trabajo. (Duplicados/borrado de spots se mueven a la fase 5.) |
 | 3 | `get_photo_stats` + `summarize_develop_settings` | El skill `photo-edit-loop` usa el histograma como evidencia previa al render; `size_usable` sigue siendo el gate final. |
 | 4 | `dry_run`, `items`, `include_path`, `sections`, paginación | Contratos nuevos con tests, sin cambiar el nombre de las 27 herramientas compartidas. |
 | 5 | Resto de P2, una herramienta por release | Cada una con spec Lua + contrato + validación en vivo sobre copia virtual. |
 
 **Estado (2026-11-29):** con LrC **16.0.1** confirmada, adelanté el primer slice de la fase 2: `add_range_mask` con `range_type: "depth"` se rechaza ahora en 16.x antes de cambiar de módulo o escribir nada. Adobe rellena `LuminanceDepthSampleInfo` incluso en fotos sin mapa de profundidad, así que en 16.x no podemos distinguir una máscara de profundidad real de una máscara vacía que parece válida. Luminancia y color siguen disponibles; 15.6 conserva `depth`. Cubierto por 4 specs nuevos, incluido un guard que lee el fuente para que quitar la comprobación de versión falle el suite. Como 3.2.6 ya está publicado, este cambio va en **3.2.7**.
 
+**Estado de la fase 2 (2026-11-29):** implementada y validada, todavía dentro de **3.2.7** (sin publicar). Nuevo `plugin/LightroomMCP.lrplugin/GuardedMaskWrite.lua`: toda escritura directa de `MaskGroupBasedCorrections` (`add_local_adjustment`, `set_mask_adjustments`, los ajustes de `add_ai_mask`/`add_range_mask` y `remove_mask` vía `Corrections.write`) pasa por: versión de LrC comprobada (`15.6`/`16.0`, que cubre 16.0.1), validación de tipos de los campos conocidos, lectura diferida hasta 3 s y **reversión automática** si lo leído no coincide con lo escrito. Los campos desconocidos de Adobe se tratan como opacos y se comparan antes/después, no se rechazan; las máscaras `Mask/Image` (AI) son opacas por diseño. `compareEntries` tolera los campos de contabilidad que Lightroom reescribe y las listas numéricas con otro espaciado. Ninguna rama usa `pcall` llano donde hay `LrTasks.sleep`: el guard se envuelve con `LrTasks.pcall`.
+
+`remove_from_catalog` conserva el helper SendKeys (el SDK no puede borrar entradas) pero ahora captura módulo, fuentes, foto activa y selección antes de tocar nada; cambia a `library` + grid; selecciona con reintento acotado de 30 s verificando foto activa **y** selección exacta; vuelve a verificar justo antes de enviar teclas; y restaura la vista tras éxito o fallo sin enmascarar el resultado original (en éxito añade `selection_restored`; en fallo añade la nota de restauración al error). Si la selección no estabiliza, se emite el error **antes** de escribir el script: no se envía ninguna tecla. 16 specs nuevos entre ambos módulos; `GuardedMaskWrite_spec.lua` cubre reversión correcta, reversión fallida y formatos desconocidos.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **399 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **423 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

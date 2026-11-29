@@ -2,6 +2,8 @@ local LrApplication = import 'LrApplication'
 local LrUUID = import 'LrUUID'
 local LrTasks = import 'LrTasks'
 
+local GuardedMaskWrite = require 'GuardedMaskWrite'
+
 -- Lightroom can accept a MaskGroupBasedCorrections write, serve it back on an
 -- immediate read, and discard it later. Verifying right after the write
 -- therefore reports success for edits that never survive.
@@ -442,12 +444,34 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
 
     table.insert(corrections, correction)
 
-    catalog:withWriteAccessDo("Add Local Adjustment", function()
-        photo:applyDevelopSettings({
-            EnableMaskGroupBasedCorrections = true,
-            MaskGroupBasedCorrections = corrections,
-        }, "MCP Add Local Adjustment")
-    end)
+    -- LrTasks.pcall, not plain pcall: the guard polls the read-back with
+    -- LrTasks.sleep, which a C-level pcall frame would refuse in Lightroom.
+    local writeOk, writeErr = LrTasks.pcall(GuardedMaskWrite.apply, catalog, photo, {
+        description = "MCP Add Local Adjustment",
+        build = function() return corrections end,
+        recompute = function(target) return forceRecompute(target) end,
+    })
+    if not writeOk then
+        -- The guard restores the earlier corrections on a mismatch. Report
+        -- that as a structured failure instead of leaking an exception: the
+        -- caller needs to know nothing stuck and why.
+        local afterCorrections = readCorrections(photo)
+        local text = tostring(writeErr)
+        return {
+            success = false,
+            applied = false,
+            photo_id = photo.localIdentifier,
+            before_count = beforeCount,
+            after_count = #afterCorrections,
+            masks_before = beforeMasks,
+            masks_after = countMasks(afterCorrections),
+            verified_after_recompute = true,
+            restored = text:find("previous masks were restored", 1, true) ~= nil,
+            message = text .. " Draw one gradient/radial mask manually on the photo, "
+                .. "then retry: the existing correction AND its mask entry are then used "
+                .. "as a structure template and round-trip safely.",
+        }
+    end
 
     -- Verify by reading back. The MASK count is the test, not the correction
     -- count: Lightroom will happily keep a correction whose CorrectionMasks it
@@ -571,12 +595,23 @@ function LocalAdjustmentsHandler.setMaskAdjustments(args)
 
     applyLocalSliders(target, args)
 
-    catalog:withWriteAccessDo("Set Mask Adjustments", function()
-        photo:applyDevelopSettings({
-            EnableMaskGroupBasedCorrections = true,
-            MaskGroupBasedCorrections = corrections,
-        }, "MCP Set Mask Adjustments")
-    end)
+    -- LrTasks.pcall, not plain pcall: the guard polls the read-back with
+    -- LrTasks.sleep, which a C-level pcall frame would refuse in Lightroom.
+    local writeOk, writeErr = LrTasks.pcall(GuardedMaskWrite.apply, catalog, photo, {
+        description = "MCP Set Mask Adjustments",
+        build = function() return corrections end,
+    })
+    if not writeOk then
+        local text = tostring(writeErr)
+        return {
+            success = false,
+            applied = false,
+            photo_id = photo.localIdentifier,
+            mask_id = args.mask_id,
+            restored = text:find("previous masks were restored", 1, true) ~= nil,
+            message = text,
+        }
+    end
 
     -- Verify by reading the same correction back.
     local afterCorrections = readCorrections(photo)
