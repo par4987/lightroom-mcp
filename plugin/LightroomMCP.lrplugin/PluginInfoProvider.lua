@@ -25,6 +25,7 @@ local HandlerWatermark = require 'HandlerWatermark'
 local HandlerAIMasks = require 'HandlerAIMasks'
 local HandlerCatalog = require 'HandlerCatalog'
 local HandlerPreview = require 'HandlerPreview'
+local HandlerStyleSummary = require 'HandlerStyleSummary'
 local Log = require 'Log'
 
 local DEFAULT_REQUEST_PORT = 58763
@@ -232,6 +233,9 @@ local DISPATCH = {
     -- handler); 'reset_develop'/'set_process_version'/'add_range_mask' drive
     -- the Develop module — all covered by ACTION_TIMEOUTS_MS.
     get_photo_preview = HandlerPreview.getPhotoPreview,
+    get_photo_stats = HandlerPreview.getPhotoStats,
+    find_duplicate_groups = HandlerPreview.findDuplicateGroups,
+    summarize_develop_settings = HandlerStyleSummary.summarize,
     get_develop_settings = HandlerDevelop.getDevelopSettings,
     reset_develop = HandlerDevelop.resetDevelop,
     set_process_version = HandlerDevelop.setProcessVersion,

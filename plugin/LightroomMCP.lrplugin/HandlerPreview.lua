@@ -415,4 +415,82 @@ function PreviewHandler.getPhotoPreview(args)
     return result
 end
 
+-- =====================================================================
+-- get_photo_stats / find_duplicate_groups — pixels measured on the server
+-- =====================================================================
+--
+-- Both of these need pixel math (luma histogram, Laplacian variance, dHash).
+-- The Lightroom plugin sandbox has no image decoder, so the split is the same
+-- one the preview tool already uses: the plugin only RENDERS a JPEG and writes
+-- it to disk; the TypeScript server reads the file, decodes it (jpeg-js) and
+-- computes the numbers. Keeping the math out of Lua also keeps it unit
+-- testable outside Lightroom.
+--
+-- size_usable travels with every rendered file: Lightroom can serve a cached
+-- thumbnail from before the last edit, and a histogram of a stale render is
+-- worse than no histogram at all.
+
+local STATS_PIXELS = 512
+local DUPLICATE_PIXELS = 64
+
+-- One photo per request: the server drives the loop so it can enforce a
+-- wall-clock deadline between renders (a stuck render must not eat the whole
+-- call) and compute the pixels with jpeg-js.
+function PreviewHandler.getPhotoStats(args)
+    args = args or {}
+    local ids = args.photo_ids
+    if type(ids) ~= "table" or #ids ~= 1 then
+        error("get_photo_stats processes one photo per request")
+    end
+    local preview = PreviewHandler.getPhotoPreview({
+        photo_id = ids[1],
+        size = STATS_PIXELS,
+    })
+    return {
+        photo_id = preview.photo.id,
+        file_path = preview.file_path,
+        size_usable = preview.size_usable,
+        warning = preview.warning,
+    }
+end
+
+-- One photo per request: the server drives the loop so it can enforce a
+-- wall-clock deadline between renders (a stuck render must not eat the whole
+-- call). Returns the 64px preview for dHash plus the RAW capture time used to
+-- decide which photos may even be compared.
+function PreviewHandler.findDuplicateGroups(args)
+    args = args or {}
+    local ids = args.photo_ids
+    if type(ids) ~= "table" or #ids ~= 1 then
+        error("find_duplicate_groups processes one photo per request")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo, captureTime
+    catalog:withReadAccessDo(function()
+        photo = PhotoLookup.resolveOne(catalog, ids[1])
+        if photo then
+            captureTime = photo:getRawMetadata("dateTimeOriginal")
+        end
+    end)
+    if not photo then
+        error("Photo not found: " .. tostring(ids[1]))
+    end
+    if type(captureTime) ~= "number" then
+        error("No raw capture time for this photo")
+    end
+
+    local preview = PreviewHandler.getPhotoPreview({
+        photo_id = photo.localIdentifier,
+        size = DUPLICATE_PIXELS,
+    })
+    return {
+        photo_id = preview.photo.id,
+        capture_time = captureTime,
+        file_path = preview.file_path,
+        size_usable = preview.size_usable,
+        warning = preview.warning,
+    }
+end
+
 return PreviewHandler

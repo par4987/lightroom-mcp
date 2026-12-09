@@ -1,6 +1,6 @@
 # Diff contra el upstream y plan de funcionalidad
 
-**Fecha:** 2026-11-29 · **Nuestro fork:** 3.2.6 (`@pired/lightroom-mcp`) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
+**Fecha:** 2026-11-29 · **Nuestro fork:** 3.3.0 (`@pired/lightroom-mcp`, sin publicar) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
 
 Este documento responde a una pregunta concreta: ¿seguimos añadiendo funcionalidad a nuestro MCP o migramos al "oficial" de Adobe? La respuesta es **seguir con el nuestro y usar el upstream como fuente de cherry-picks**. Adobe no ofrece hoy nada que sustituya el acceso al catálogo local de Lightroom Classic.
 
@@ -18,17 +18,19 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 56 contra 72 herramientas
+## Inventario: 59 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **56** |
+| Herramientas en nuestro fork | **59** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **27** |
+| Compartidas (mismo nombre) | **30** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **45** |
+| Solo en upstream | **42** |
+
+(Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
 ### Lo que es solo nuestro (29)
 
@@ -57,13 +59,13 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 **P0 — seguridad y compatibilidad**
 
 - `LIGHTROOM_MCP_READ_ONLY` y `LIGHTROOM_MCP_TOOLSETS=core|develop|masks|all`: ocultan y **rechazan** herramientas destructivas antes de que lleguen al plugin. Hoy nuestro único filtro es `LIGHTROOM_MCP_TOOLS` (lista de nombres) y no hay un modo solo lectura global. Encaja con la elicitation pendiente de las 4 herramientas destructivas: hoy `confirm: true` lo puede cruzar solo el modelo.
-- `GuardedMaskWrite.lua`: comprueba versión de LrC y formato de máscaras antes de escribir, y revierte si la lectura no coincide. El upstream lo declara explícitamente para **LrC 15.6 y 16.0**. Escribir máscaras sin este guard en 16.x es el riesgo más alto para las ediciones del catálogo. **Adaptado en 3.2.7** (sin allowlist de versión de proceso —validamos la estructura real— y con tipos de máscara desconocidos tratados como opacos).
-- `remove_photos_from_catalog` con selección en la carpeta de origen, reintento de 30 s y restauración de módulo/selección. **Adaptado en 3.2.7** conservando nuestro helper SendKeys de Windows.
+- `GuardedMaskWrite.lua`: comprueba versión de LrC y formato de máscaras antes de escribir, y revierte si la lectura no coincide. El upstream lo declara explícitamente para **LrC 15.6 y 16.0**. Escribir máscaras sin este guard en 16.x es el riesgo más alto para las ediciones del catálogo. **Adaptado en 3.3.0** (sin allowlist de versión de proceso —validamos la estructura real— y con tipos de máscara desconocidos tratados como opacos).
+- `remove_photos_from_catalog` con selección en la carpeta de origen, reintento de 30 s y restauración de módulo/selección. **Adaptado en 3.3.0** conservando nuestro helper SendKeys de Windows.
 
 **P1 — verificación del bucle de edición**
 
-- `get_photo_stats`: histograma de luminancia del JPEG renderizado, fracciones de clipping, luminancia media y nitidez, hasta 20 fotos con errores por foto. Refuerza `photo-edit-loop`: hoy decidimos mirando el render; con esto podemos decidir antes de re-renderizar.
-- `summarize_develop_settings`: medianas y rangos por cámara e ISO (4 bandas), solo lectura, sobre hasta 200 fotos.
+- `get_photo_stats`: histograma de luminancia del JPEG renderizado, fracciones de clipping, luminancia media y nitidez, hasta 20 fotos con errores por foto. Refuerza `photo-edit-loop`: hoy decidimos mirando el render; con esto podemos decidir antes de re-renderizar. **Portado en 3.3.0** (la matemática de píxeles vive en el servidor con `jpeg-js`; el plugin solo renderiza).
+- `summarize_develop_settings`: medianas y rangos por cámara e ISO (4 bandas), solo lectura, sobre hasta 200 fotos. **Portado en 3.3.0** como `HandlerStyleSummary.lua`.
 
 **P1 — robustez en herramientas ya compartidas**
 
@@ -76,7 +78,7 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 
 **P2 — funcionalidad nueva**
 
-- `find_duplicate_groups` (dHash + timestamp de captura), `set_ai_metadata`/`get_ai_metadata` (notas privadas, no keywords), `match_photo_style`, `undo_last_step`.
+- `find_duplicate_groups` (dHash + timestamp de captura) — **portado en 3.3.0**; `set_ai_metadata`/`get_ai_metadata` (notas privadas, no keywords), `match_photo_style`, `undo_last_step`.
 - `set_gps`, `set_location`, `set_metadata`, `rename_keyword`, `remove_keyword_subtree`.
 - `create_mask_batch` (hasta 200 fotos), `combine_mask`, `invert_mask`, `edit_mask_point_colors`, `delete_masks`.
 - `list_spots`/`update_spot`/`delete_spot`, `get_lens_blur`/`set_lens_blur`, `export_photo_metadata`, `list_export_presets`, `get_folder_photos`, `delete_collection`, `remove_from_collection`.
@@ -85,7 +87,7 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 
 ## Plan de cherry-pick
 
-**Estado de la fase 1 (2026-11-29):** implementada. `LIGHTROOM_MCP_READ_ONLY` (default `false`) y `LIGHTROOM_MCP_TOOLSETS` (`core|develop|masks|all`, default `all`, `core` siempre incluido) filtran `tools/list` **y** rechazan el dispatch de herramientas no publicadas. A diferencia del upstream, el default sigue siendo `all`: pasar a `core` por defecto habría roto cada instalación existente. Las 56 herramientas quedaron clasificadas en un mapa con un test que falla si aparece una nueva sin clasificar.
+**Estado de la fase 1 (2026-11-29):** implementada. `LIGHTROOM_MCP_READ_ONLY` (default `false`) y `LIGHTROOM_MCP_TOOLSETS` (`core|develop|masks|all`, default `all`, `core` siempre incluido) filtran `tools/list` **y** rechazan el dispatch de herramientas no publicadas. A diferencia del upstream, el default sigue siendo `all`: pasar a `core` por defecto habría roto cada instalación existente. Las herramientas quedaron clasificadas en un mapa con un test que falla si aparece una nueva sin clasificar.
 
 Para las 4 herramientas destructivas (`reset_develop`, `clear_spots`, `remove_mask`, `remove_from_catalog`): si el cliente declara elicitation, el servidor pide confirmación al usuario —en 2025-era vía `elicitInput`, en 2026-era vía `inputRequired`, con `requestState` firmado con HMAC y ligado a herramienta+argumentos—; un decline/cancel nunca ejecuta. Si el cliente **no** declara elicitation, la escritura se rechaza antes del dispatch con un mensaje accionable. `LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM=1` es el opt-in explícito que devuelve el comportamiento anterior (el modelo confirma con `confirm: true`), con la guardia del plugin todavía vigente. Los tres switches son estrictos: un valor inválido falla el arranque.
 
@@ -99,19 +101,26 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 | 4 | `dry_run`, `items`, `include_path`, `sections`, paginación | Contratos nuevos con tests, sin cambiar el nombre de las 27 herramientas compartidas. |
 | 5 | Resto de P2, una herramienta por release | Cada una con spec Lua + contrato + validación en vivo sobre copia virtual. |
 
-**Estado (2026-11-29):** con LrC **16.0.1** confirmada, adelanté el primer slice de la fase 2: `add_range_mask` con `range_type: "depth"` se rechaza ahora en 16.x antes de cambiar de módulo o escribir nada. Adobe rellena `LuminanceDepthSampleInfo` incluso en fotos sin mapa de profundidad, así que en 16.x no podemos distinguir una máscara de profundidad real de una máscara vacía que parece válida. Luminancia y color siguen disponibles; 15.6 conserva `depth`. Cubierto por 4 specs nuevos, incluido un guard que lee el fuente para que quitar la comprobación de versión falle el suite. Como 3.2.6 ya está publicado, este cambio va en **3.2.7**.
+**Estado (2026-11-29):** con LrC **16.0.1** confirmada, adelanté el primer slice de la fase 2: `add_range_mask` con `range_type: "depth"` se rechaza ahora en 16.x antes de cambiar de módulo o escribir nada. Adobe rellena `LuminanceDepthSampleInfo` incluso en fotos sin mapa de profundidad, así que en 16.x no podemos distinguir una máscara de profundidad real de una máscara vacía que parece válida. Luminancia y color siguen disponibles; 15.6 conserva `depth`. Cubierto por 4 specs nuevos, incluido un guard que lee el fuente para que quitar la comprobación de versión falle el suite. Como 3.2.6 ya está publicado, este cambio va en **3.3.0**.
 
-**Estado de la fase 2 (2026-11-29):** implementada y validada, todavía dentro de **3.2.7** (sin publicar). Nuevo `plugin/LightroomMCP.lrplugin/GuardedMaskWrite.lua`: toda escritura directa de `MaskGroupBasedCorrections` (`add_local_adjustment`, `set_mask_adjustments`, los ajustes de `add_ai_mask`/`add_range_mask` y `remove_mask` vía `Corrections.write`) pasa por: versión de LrC comprobada (`15.6`/`16.0`, que cubre 16.0.1), validación de tipos de los campos conocidos, lectura diferida hasta 3 s y **reversión automática** si lo leído no coincide con lo escrito. Los campos desconocidos de Adobe se tratan como opacos y se comparan antes/después, no se rechazan; las máscaras `Mask/Image` (AI) son opacas por diseño. `compareEntries` tolera los campos de contabilidad que Lightroom reescribe y las listas numéricas con otro espaciado. Ninguna rama usa `pcall` llano donde hay `LrTasks.sleep`: el guard se envuelve con `LrTasks.pcall`.
+**Estado de la fase 2 (2026-11-29):** implementada y validada, dentro de **3.3.0** (sin publicar). Nuevo `plugin/LightroomMCP.lrplugin/GuardedMaskWrite.lua`: toda escritura directa de `MaskGroupBasedCorrections` (`add_local_adjustment`, `set_mask_adjustments`, los ajustes de `add_ai_mask`/`add_range_mask` y `remove_mask` vía `Corrections.write`) pasa por: versión de LrC comprobada (`15.6`/`16.0`, que cubre 16.0.1), validación de tipos de los campos conocidos, lectura diferida hasta 3 s y **reversión automática** si lo leído no coincide con lo escrito. Los campos desconocidos de Adobe se tratan como opacos y se comparan antes/después, no se rechazan; las máscaras `Mask/Image` (AI) son opacas por diseño. `compareEntries` tolera los campos de contabilidad que Lightroom reescribe y las listas numéricas con otro espaciado. Ninguna rama usa `pcall` llano donde hay `LrTasks.sleep`: el guard se envuelve con `LrTasks.pcall`.
 
 `remove_from_catalog` conserva el helper SendKeys (el SDK no puede borrar entradas) pero ahora captura módulo, fuentes, foto activa y selección antes de tocar nada; cambia a `library` + grid; selecciona con reintento acotado de 30 s verificando foto activa **y** selección exacta; vuelve a verificar justo antes de enviar teclas; y restaura la vista tras éxito o fallo sin enmascarar el resultado original (en éxito añade `selection_restored`; en fallo añade la nota de restauración al error). Si la selección no estabiliza, se emite el error **antes** de escribir el script: no se envía ninguna tecla. 16 specs nuevos entre ambos módulos; `GuardedMaskWrite_spec.lua` cubre reversión correcta, reversión fallida y formatos desconocidos.
 
 **Validación en vivo (2026-11-29, LrC 16.0.1):** con el plugin instalado desde `dist`, `add_range_mask(range_type=depth)` se rechazó antes de crear nada; `add_local_adjustment` → `list_masks` → `set_mask_adjustments` → `remove_mask` pasaron sobre una copia virtual (guard: versión aceptada, read-back y recompute OK). `remove_from_catalog` eliminó esa copia virtual con `selection_restored: true`; el original `274017` quedó intacto y no quedaron artefactos. Un primer intento no removió nada porque la fuente activa no contenía la foto: tras activar las carpetas de las fotos (nuevo `sourcesForPhotos`) el borrado funcionó, que es exactamente el caso que el port quería cubrir. El plugin quedó instalado en `%APPDATA%\Adobe\Lightroom\Modules\LightroomMCP.lrplugin` (backup de la versión anterior en `%TEMP%\opencode\lightroom-mcp-plugin-backup-*`).
 
+**Estado de la fase 3 (2026-11-29):** implementada en **3.3.0** (sin publicar), junto con un slice de la fase 5. Tres herramientas nuevas, todas de solo lectura:
+
+- `get_photo_stats` y `find_duplicate_groups`: el plugin solo **renderiza** un preview por foto (`HandlerPreview.getPhotoStats` / `findDuplicateGroups`, uno a uno); el servidor decodifica el JPEG con `jpeg-js` y calcula histograma/luminancia/nitidez/dHash (`server/src/photo-stats.ts`, `server/src/duplicate-groups.ts`). El loop por foto y el deadline de 25-90 s viven en el servidor, así que un render colgado conserva lo ya medido y devuelve `remaining_ids`. Misma razón que el upstream: el sandbox de Lua no tiene decodificador de imágenes.
+- `summarize_develop_settings`: `HandlerStyleSummary.lua`, mediana/min/max por cámara y banda ISO, con `min_rating`, `exported_only` y `max_photos`. A diferencia del upstream, `findPhotos` corre fuera del gate de lectura (regla de Windows, #124) y `isExported` se lee por foto con pcall: si la versión no conoce la clave, la foto se conserva y se cuenta en `exported_check_unavailable`.
+- `jpeg-js@0.4.4` es la única dependencia nueva (JS puro, misma que usa el upstream).
+- 13 specs Lua nuevos y 23 tests TS nuevos; el manifest de `.mcpb` se actualizó para no derivar.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **423 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **436 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

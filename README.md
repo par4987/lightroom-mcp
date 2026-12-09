@@ -4,7 +4,7 @@
 
 > Publicado en npm como **`@pired/lightroom-mcp`** — `npm i -g @pired/lightroom-mcp` · `npx -y @pired/lightroom-mcp`.
 > Fork extendido de [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) (MIT).
-> Mantiene **las 18 herramientas originales** y agrega **38 herramientas nuevas** (**56 en total**).
+> Mantiene **las 18 herramientas originales** y agrega **41 herramientas nuevas** (**59 en total**).
 
 ---
 
@@ -53,6 +53,9 @@
 | `create_collection_set` | Conjuntos que agrupan colecciones en el panel Catálogo. |
 | `add_range_mask` | Máscaras de **rango** (luminancia/color/profundidad) con ajustes — límites honestos documentados. En LrC 16.x `depth` se rechaza: Adobe informa datos de profundidad incluso en fotos sin mapa, así que la máscara parecería válida sin seleccionar por profundidad. |
 | `toggle_mask_overlay` | Prende/apaga el overlay rojo de máscaras en Revelar para revisión visual humana. |
+| `get_photo_stats` | **Mide el render real** de hasta 20 fotos: histograma de luminancia (64 bins), luminancia media, fracciones de clipping de sombras/altas luces y nitidez (varianza del laplaciano). Decidí antes de re-renderizar; errores por foto sin perder el resto. Solo lectura. |
+| `find_duplicate_groups` | **Agrupa duplicados cercanos y ráfagas**: dHash de 64 bits del preview + hora de captura RAW. Solo agrupa si ambas están dentro de la ventana de tiempo y distancia de Hamming. Devuelve grupos parciales si se agota el tiempo. Solo lectura. |
+| `summarize_develop_settings` | **Resume tu propio estilo**: mediana/min/max de cada ajuste por cámara y banda ISO, sobre tus fotos mejor puntuadas (rating ≥ N, opcionalmente solo exportadas). Hasta 200 fotos. Solo lectura. |
 | `search_photos` (+) | Ahora acepta `rules` avanzadas (cámara, lente, ISO, copyName, hasAdjustments…) con el mismo formato de las colecciones inteligentes. |
 | `add_ai_mask` (+) | Acepta `adjustment_preset` (darken_sky, brighten_subject, blur_background, enhance_landscape) además de ajustes manuales. |
 | `remove_mask` (+) | Ahora puede borrar **todas** las máscaras de una foto (`remove_all` + confirmación). |
@@ -163,7 +166,7 @@ El servidor es **MCP estándar sobre stdio** — funciona con cualquier cliente 
 
 ### Filtrar herramientas (`LIGHTROOM_MCP_TOOLS`)
 
-Con 56 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
+Con 59 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
 
 ```json
 "env": { "LIGHTROOM_MCP_TOOLS": "search_photos,get_photo_preview,set_develop_settings,copy_develop_settings" }
@@ -434,7 +437,7 @@ node manual-test.mjs                          # sonda TCP directa (sin MCP)
 
 Estructura del repo:
 
-- `server/` — servidor MCP en TypeScript (contratos de las 56 herramientas en `src/tool-contracts.ts`).
+- `server/` — servidor MCP en TypeScript (contratos de las 59 herramientas en `src/tool-contracts.ts`).
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.

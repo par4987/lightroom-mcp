@@ -2,7 +2,7 @@
 
 Este harness te permite **usar Lightroom Classic con DeepSeek en lugar de (o además de) Claude**.
 Es un cliente MCP autocontenido: habla el protocolo MCP con el servidor `@pired/lightroom-mcp`
-(a través de stdio, JSON-RPC), convierte las 56 herramientas al formato de *function calling*
+(a través de stdio, JSON-RPC), convierte las 59 herramientas al formato de *function calling*
 de la API de DeepSeek y ejecuta en bucle las llamadas que el modelo pida.
 
 **No tiene dependencias**: solo necesitas Node 18 o superior (usa `fetch` global) y una clave
@@ -65,7 +65,7 @@ para terminar.
 
 ### Filtrar herramientas (recomendado si el contexto pesa)
 
-Con 56 herramientas el listado consume ~8–12 mil tokens de contexto por turno. Si tu
+Con 59 herramientas el listado consume ~8–12 mil tokens de contexto por turno. Si tu
 presupuesto es ajustado, expón solo las que necesites:
 
 ```bash

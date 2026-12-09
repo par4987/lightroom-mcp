@@ -74,8 +74,8 @@ const EXPECTED_TOOL_NAMES = [
 ] as const;
 
 describe('TOOL_DEFINITIONS', () => {
-  it('contains exactly 56 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(56);
+  it('contains exactly 59 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(59);
   });
 
   it('tool names are unique', () => {
@@ -494,6 +494,55 @@ describe('tool output schemas', () => {
       note: 'Summary view: ...',
       count: 1,
       photo_id: 742399,
+    },
+    get_photo_stats: {
+      results: [
+        {
+          photo_id: 742399,
+          file_path: 'C:/Users/x/.config/lightroom-mcp/previews/preview_p742399_512px_1700000000.jpg',
+          size_usable: true,
+          stats: {
+            width: 768,
+            height: 512,
+            histogram: [0.01, 0.02, 0.05],
+            mean_luminance: 112.5,
+            shadow_fraction: 0.01,
+            highlight_fraction: 0.02,
+            sharpness: 12.3,
+          },
+        },
+        { photo_id: 742400, error: 'Lightroom failed to render the preview: error loading thumb' },
+      ],
+      complete: true,
+      remaining_ids: [],
+    },
+    find_duplicate_groups: {
+      groups: [{ photo_ids: [742399, 742400] }],
+      photos: [
+        { photo_id: 742399, capture_time: 1702712871 },
+        { photo_id: 742400, capture_time: 1702712873 },
+      ],
+      unprocessed: [],
+      complete: true,
+      remaining_ids: [],
+      time_window_seconds: 5,
+      max_hamming_distance: 10,
+    },
+    summarize_develop_settings: {
+      groups: [
+        {
+          camera_model: 'Nikon D850',
+          iso_bucket: '1-400',
+          count: 12,
+          settings: { Exposure2012: { median: 0.35, min: -0.2, max: 1.1, count: 12 } },
+          settings_omitted: 0,
+        },
+      ],
+      scanned: 12,
+      matched: 40,
+      truncated: true,
+      min_rating: 4,
+      exported_only: false,
     },
   };
 

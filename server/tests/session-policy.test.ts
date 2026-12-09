@@ -49,8 +49,8 @@ describe('parseToolsets', () => {
 
 describe('toolset classification', () => {
   it('classifies every contract exactly once', () => {
-    expect(CONTRACT_TOOL_NAMES).toHaveLength(56);
-    expect(TOOLSET_FOR_TOOL.size).toBe(56);
+    expect(CONTRACT_TOOL_NAMES).toHaveLength(59);
+    expect(TOOLSET_FOR_TOOL.size).toBe(59);
     for (const name of CONTRACT_TOOL_NAMES) {
       expect(TOOLSET_FOR_TOOL.has(name)).toBe(true);
     }
@@ -72,8 +72,8 @@ describe('toolset classification', () => {
 });
 
 describe('listToolsHandler visibility', () => {
-  it('with no visibility options, keeps the existing 56 tools', () => {
-    expect(listToolsHandler().tools).toHaveLength(56);
+  it('with no visibility options, keeps the existing 59 tools', () => {
+    expect(listToolsHandler().tools).toHaveLength(59);
   });
 
   it('read-only lists exactly the read-only tools', () => {
@@ -87,7 +87,7 @@ describe('listToolsHandler visibility', () => {
     expect(names).toContain('search_photos');
     expect(names).toContain('add_ai_mask');
     expect(names).not.toContain('set_develop_settings');
-    expect(names).toHaveLength(37);
+    expect(names).toHaveLength(38);
   });
 
   it('read-only and toolsets compose', () => {

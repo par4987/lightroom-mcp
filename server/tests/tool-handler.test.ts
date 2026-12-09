@@ -2,6 +2,7 @@ import { describe, it, expect } from '@jest/globals';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
+import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../src/tool-handler.js';
 
 import type { PluginResponse } from '../src/dispatcher.js';
@@ -77,6 +78,64 @@ describe('createCallToolHandler', () => {
     const result = await handler('x', {});
     expect(result.isError).toBe(true);
     expect((result.content[0] as { type: "text"; text: string }).text).toBe('raw string');
+  });
+});
+
+describe('createCallToolHandler photo analysis', () => {
+  // Unlike a preview (which is only inlined), these decode the JPEG, so the
+  // fixture has to be a real one.
+  function writeRealJpeg(): string {
+    const width = 8;
+    const height = 8;
+    const data = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      data[i * 4] = 120;
+      data[i * 4 + 1] = 120;
+      data[i * 4 + 2] = 120;
+      data[i * 4 + 3] = 255;
+    }
+    const encoded = jpeg.encode({ data, width, height }, 90).data;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lrmcp-stats-'));
+    const file = path.join(dir, 'preview_1_512px_1.jpg');
+    fs.writeFileSync(file, encoded);
+    return file;
+  }
+
+  it('measures get_photo_stats and returns structured content', async () => {
+    const file = writeRealJpeg();
+    const handler = makeHandler({
+      call: async () => ({ id: '1', result: { photo_id: 1, file_path: file, size_usable: true } }),
+    });
+    const result = await handler('get_photo_stats', { photo_ids: [1] });
+    expect(result.isError).toBeUndefined();
+    const structured = result.structuredContent as {
+      results: { stats?: { width: number; histogram: number[] } }[];
+      complete: boolean;
+    };
+    expect(structured.complete).toBe(true);
+    expect(structured.results[0].stats?.width).toBe(8);
+    expect(structured.results[0].stats?.histogram).toHaveLength(64);
+  });
+
+  it('groups duplicates and returns structured content', async () => {
+    const file = writeRealJpeg();
+    const handler = makeHandler({
+      call: async () => ({
+        id: '1',
+        result: { photo_id: 1, capture_time: 100, file_path: file },
+      }),
+    });
+    const result = await handler('find_duplicate_groups', { photo_ids: [1, 2] });
+    expect(result.isError).toBeUndefined();
+    const structured = result.structuredContent as {
+      groups: { photo_ids: number[] }[];
+      photos: unknown[];
+      complete: boolean;
+    };
+    // Both ids resolve to the same photo id, so it is hashed once.
+    expect(structured.photos).toHaveLength(1);
+    expect(structured.groups).toEqual([]);
+    expect(structured.complete).toBe(true);
   });
 });
 

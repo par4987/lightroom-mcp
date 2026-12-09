@@ -132,7 +132,7 @@ local VALID_METADATA_KEYS = {}
 for _, key in ipairs({
     -- File / catalog
     "fileName", "fileSize", "fileFormat", "path", "dimensions",
-    "rating", "colorNameForLabel", "pickStatus", "keywords",
+    "rating", "colorNameForLabel", "pickStatus", "keywords", "isExported",
     -- EXIF
     "dateTimeOriginal", "dateTimeDigitized", "cameraMake", "cameraModel",
     "cameraSerialNumber", "lens", "isoSpeedRating", "focalLength",

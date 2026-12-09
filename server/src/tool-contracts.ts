@@ -124,6 +124,50 @@ const OUTPUT_SCHEMAS: Record<string, Tool["outputSchema"]> = {
     },
     required: ["success", "masks", "count"],
   },
+  get_photo_stats: {
+    type: "object",
+    properties: {
+      results: {
+        type: "array",
+        description:
+          "One entry per requested photo, in input order: either stats (width, height, histogram, mean_luminance, shadow_fraction, highlight_fraction, sharpness) or an error.",
+        items: { type: "object" },
+      },
+      complete: { type: "boolean" },
+      remaining_ids: { type: "array", items: { oneOf: [{ type: "string" }, { type: "number" }] } },
+    },
+    required: ["results", "complete"],
+  },
+  find_duplicate_groups: {
+    type: "object",
+    properties: {
+      groups: {
+        type: "array",
+        description: "Groups of 2+ photos that look alike and were captured close in time",
+        items: { type: "object" },
+      },
+      photos: { type: "array", items: { type: "object" }, description: "Hashed photos with RAW capture time" },
+      unprocessed: { type: "array", items: { type: "object" }, description: "Photos that could not be hashed, with the reason" },
+      complete: { type: "boolean" },
+      remaining_ids: { type: "array", items: { oneOf: [{ type: "string" }, { type: "number" }] } },
+      time_window_seconds: { type: "number" },
+      max_hamming_distance: { type: "number" },
+    },
+    required: ["groups", "complete"],
+  },
+  summarize_develop_settings: {
+    type: "object",
+    properties: {
+      groups: { type: "array", items: { type: "object" } },
+      scanned: { type: "number" },
+      matched: { type: "number" },
+      truncated: { type: "boolean" },
+      min_rating: { type: "number" },
+      exported_only: { type: "boolean" },
+      exported_check_unavailable: { type: "number" },
+    },
+    required: ["groups", "scanned", "matched"],
+  },
   read_local_adjustments: {
     type: "object",
     properties: {
@@ -184,6 +228,9 @@ const READ_ONLY_TOOLS = [
   "list_masks",
   "list_folders",
   "list_keywords",
+  "get_photo_stats",
+  "find_duplicate_groups",
+  "summarize_develop_settings",
 ] as const;
 
 /**
@@ -1478,6 +1525,73 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
       },
       required: ["photo_id"],
+    },
+  },
+  {
+    name: "get_photo_stats",
+    luaHandler: "HandlerPreview.getPhotoStats",
+    description:
+      "Measure the rendered JPEG previews of up to 20 photos: 64-bin Rec.709 luma histogram (normalized, 4 levels per bin), mean luminance (0-255), shadow/highlight clipping fractions, and a sharpness score (Laplacian variance after resampling to 512px). These measure the JPEG preview, not raw sensor clipping or full-resolution focus. Per-photo errors do not lose the rest. Read-only: the catalog is unchanged. Use it before a render to decide whether a photo needs work, and after an edit to confirm the change moved the numbers.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 20,
+          description: "Between 1 and 20 photo IDs or file paths, in result order",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "find_duplicate_groups",
+    luaHandler: "HandlerPreview.findDuplicateGroups",
+    description:
+      "Group near-duplicates and bursts among up to 100 photos using a 64-bit dHash of each rendered preview plus the RAW capture time. A pair joins a group only when the capture times are within time_window_seconds AND the hashes differ by at most max_hamming_distance bits. Approximate similarity: it does not rank frames. Each photo needs a preview render (measured 30-40s on a cold cache), so a call processes a few photos and returns partial groups with complete=false and remaining_ids: pass those again with the originals to grow the groups. Read-only: no catalog changes.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 100,
+          description: "Between 1 and 100 photo IDs or file paths",
+        },
+        time_window_seconds: {
+          type: "number",
+          minimum: 0,
+          maximum: 86400,
+          description: "Maximum capture-time gap inside a group (default 5)",
+        },
+        max_hamming_distance: {
+          type: "integer",
+          minimum: 0,
+          maximum: 64,
+          description: "Maximum differing dHash bits (default 10; lower is stricter)",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "summarize_develop_settings",
+    luaHandler: "HandlerStyleSummary.summarize",
+    description:
+      "Summarize your own keepers' Develop settings by camera model and ISO band (1-400, 401-1600, 1601-6400, 6401+, unknown): median/min/max per SDK setting key. Selects photos with rating >= min_rating (default 4; 0 = all), optionally only exported ones, scanning at most max_photos (default 200). Crop, perspective, Temperature and Tint are excluded, as are all-zero and non-finite values. Read-only: use it to learn your style before editing a new batch.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        min_rating: { type: "integer", minimum: 0, maximum: 5, description: "Minimum star rating, inclusive (default 4)" },
+        exported_only: { type: "boolean", description: "Require an exported photo as well as the minimum rating (default false)" },
+        max_photos: { type: "integer", minimum: 1, maximum: 200, description: "Maximum photos whose Develop settings are read (default 200)" },
+      },
     },
   },
   {

@@ -377,3 +377,83 @@ describe("HandlerPreview.getPhotoPreview", function()
         assert.are.equal(1, #ctx.writtenFiles)
     end)
 end)
+
+-- The pixel math for both of these runs in the TypeScript server (jpeg-js);
+-- the plugin's contract is only "render one photo and hand back the file".
+describe("HandlerPreview.getPhotoStats", function()
+    it("renders one photo and returns its file for the server to measure", function()
+        local photo, pid = previewPhoto({})
+        local ctx = setup({ photos = { photo } })
+
+        local r = ctx.handler.getPhotoStats({ photo_ids = { pid } })
+        ctx.restore()
+
+        assert.are.equal(pid, r.photo_id)
+        assert.is_true(r.size_usable)
+        assert.is_nil(r.warning)
+        assert.is_not_nil(r.file_path:find("preview_p77_512px_%d+%.jpg"))
+        assert.are.equal(1, #ctx.writtenFiles)
+    end)
+
+    it("carries the stale-render warning instead of hiding it", function()
+        -- A histogram of a cached pre-edit thumbnail would be worse than none.
+        local photo, pid = previewPhoto({}, { { data = jpegBytes(320, 213) } })
+        local ctx = setup({ photos = { photo } })
+
+        local r = ctx.handler.getPhotoStats({ photo_ids = { pid } })
+        ctx.restore()
+
+        assert.is_false(r.size_usable)
+        assert.is_not_nil(r.warning:find("SMALLER than", 1, true))
+    end)
+
+    it("takes exactly one photo per request", function()
+        local photo, pid = previewPhoto({})
+        local ctx = setup({ photos = { photo } })
+
+        assert.has_error(function() ctx.handler.getPhotoStats({ photo_ids = {} }) end,
+            "get_photo_stats processes one photo per request")
+        assert.has_error(function()
+            ctx.handler.getPhotoStats({ photo_ids = { pid, pid } })
+        end, "get_photo_stats processes one photo per request")
+        ctx.restore()
+    end)
+end)
+
+describe("HandlerPreview.findDuplicateGroups", function()
+    it("returns the RAW capture time with a small preview", function()
+        local photo, pid = previewPhoto({ dateTimeOriginal = 1702712871 })
+        local ctx = setup({ photos = { photo } })
+
+        local r = ctx.handler.findDuplicateGroups({ photo_ids = { pid } })
+        ctx.restore()
+
+        assert.are.equal(pid, r.photo_id)
+        assert.are.equal(1702712871, r.capture_time)
+        assert.is_not_nil(r.file_path:find("preview_p77_64px_%d+%.jpg"))
+    end)
+
+    it("refuses a photo without a raw capture time", function()
+        -- Without it two unrelated photos could be compared as a burst.
+        local photo, pid = previewPhoto({ dateTimeOriginal = "16/12/2023" })
+        local ctx = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            ctx.handler.findDuplicateGroups({ photo_ids = { pid } })
+        end, "No raw capture time for this photo")
+        ctx.restore()
+    end)
+
+    it("reports an unknown photo and takes one id per request", function()
+        local photo, pid = previewPhoto({ dateTimeOriginal = 1702712871 })
+        local ctx = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            ctx.handler.findDuplicateGroups({ photo_ids = { 404 } })
+        end, "Photo not found: 404")
+        assert.has_error(function()
+            ctx.handler.findDuplicateGroups({ photo_ids = { pid, pid } })
+        end, "find_duplicate_groups processes one photo per request")
+        ctx.restore()
+    end)
+end)

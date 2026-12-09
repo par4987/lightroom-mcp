@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import type { Dispatcher } from "./dispatcher.js";
 import { validateToolArgs } from "./validate-args.js";
 import { outputSchemaFor } from "./tool-contracts.js";
+import { getPhotoStats } from "./photo-stats.js";
+import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -189,6 +191,24 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     }
 
     try {
+      // These two do their pixel work HERE, not in the plugin: Lightroom
+      // renders a preview per photo to disk and the server decodes it. The
+      // per-photo loop and its wall-clock deadline live in those modules, so a
+      // stuck render keeps the photos already measured.
+      if (name === "find_duplicate_groups" || name === "get_photo_stats") {
+        const ids = (args as { photo_ids?: (string | number)[] }).photo_ids ?? [];
+        const result =
+          name === "find_duplicate_groups"
+            ? await findDuplicateGroups(deps.dispatcher, args as DuplicateGroupArgs)
+            : await getPhotoStats(deps.dispatcher, ids);
+        const content: ToolContentBlock[] = [
+          { type: "text", text: JSON.stringify(result, null, 2) },
+        ];
+        return outputSchemaFor(name)
+          ? { content, structuredContent: result }
+          : { content };
+      }
+
       const resp = await deps.dispatcher.call(name, args);
       if (resp.error) {
         return {
