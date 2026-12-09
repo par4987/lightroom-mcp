@@ -233,6 +233,7 @@ const READ_ONLY_TOOLS = [
   "summarize_develop_settings",
   "list_develop_snapshots",
   "get_ai_metadata",
+  "get_folder_photos",
 ] as const;
 
 /**
@@ -293,6 +294,10 @@ const MUTATING_TOOLS = [
   "set_location",
   "set_ai_metadata",
   "match_photo_style",
+  "remove_from_collection",
+  "delete_collection",
+  "rename_keyword",
+  "remove_keyword_subtree",
 ] as const;
 
 /**
@@ -1582,6 +1587,83 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
       },
       required: ["photo_id"],
+    },
+  },
+  {
+    name: "remove_from_collection",
+    luaHandler: "HandlerCollections.removeFromCollection",
+    description:
+      "Remove photos from a regular collection (the catalog and other memberships stay) and verify none remain. Returns removed, not_in_collection and missing ids. Smart collections are refused: their rules decide membership.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: { type: "string", minLength: 1, description: "Collection path from list_collections, or a bare name" },
+        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+      },
+      required: ["collection_name", "photo_ids"],
+    },
+  },
+  {
+    name: "delete_collection",
+    luaHandler: "HandlerCollections.deleteCollection",
+    description:
+      "Delete a collection (photos stay in the catalog) and verify it is gone. Returns photo_count and a reminder that nothing was deleted from disk.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: { type: "string", minLength: 1, description: "Collection path from list_collections, or a bare name" },
+      },
+      required: ["collection_name"],
+    },
+  },
+  {
+    name: "get_folder_photos",
+    luaHandler: "HandlerCatalog.getFolderPhotos",
+    description:
+      "List the photos of one catalog folder by its full path from list_folders (paginated, default limit 100). Subfolders are excluded unless include_subfolders is true.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        folder_path: { type: "string", minLength: 1, description: "Full folder path from list_folders" },
+        include_subfolders: { type: "boolean", description: "Include photos in subfolders (default false)" },
+        limit: { type: "integer", minimum: 0, maximum: 1000, description: "Max photos to return (default 100; 0 returns only the total)" },
+        offset: { type: "integer", minimum: 0, description: "Photos to skip (default 0)" },
+      },
+      required: ["folder_path"],
+    },
+  },
+  {
+    name: "rename_keyword",
+    luaHandler: "HandlerCatalog.renameKeyword",
+    description:
+      "Rename a keyword in place: tagged photos, parent, children and synonyms stay. Case-insensitive sibling conflicts fail; a case-only rename works. Returns old_path, new_path and photo_count.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        keyword: { type: "string", minLength: 1, description: "Keyword from list_keywords: a unique plain name or a 'Parent|Child' path" },
+        new_name: { type: "string", minLength: 1, description: "New name for that keyword (a single name, not a path)" },
+      },
+      required: ["keyword", "new_name"],
+    },
+  },
+  {
+    name: "remove_keyword_subtree",
+    luaHandler: "HandlerCatalog.removeKeywordSubtree",
+    description:
+      "Detach a parent keyword and every descendant from photo_ids, or from all tagged photos with catalog_wide=true. Matches paths ignoring case and verifies no assignment remains. The keyword nodes stay in the catalog; only photo assignments are removed. Use a dedicated parent (e.g. 'AI Keywords') to undo a tagging batch.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        parent: { type: "string", minLength: 1, description: "Parent-first keyword path, e.g. 'AI Keywords' or 'Tags|AI Keywords'" },
+        photo_ids: photoIdArray("Photos to detach the subtree from; omit when catalog_wide is true"),
+        catalog_wide: { type: "boolean", description: "Detach the subtree from every photo in the catalog; cannot accompany photo_ids" },
+      },
+      required: ["parent"],
     },
   },
   {

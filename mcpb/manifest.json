@@ -305,6 +305,26 @@
     {
       "name": "match_photo_style",
       "description": "Copy a reference photo's look onto targets, snapshotting first."
+    },
+    {
+      "name": "remove_from_collection",
+      "description": "Remove photos from a collection, verified."
+    },
+    {
+      "name": "delete_collection",
+      "description": "Delete a collection; photos stay in the catalog."
+    },
+    {
+      "name": "get_folder_photos",
+      "description": "List the photos of one folder from list_folders."
+    },
+    {
+      "name": "rename_keyword",
+      "description": "Rename a keyword in place, keeping its tree."
+    },
+    {
+      "name": "remove_keyword_subtree",
+      "description": "Detach a keyword subtree from photos."
     }
   ],
   "user_config": {

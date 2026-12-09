@@ -188,6 +188,13 @@ function M.fakePhoto(meta)
         removeKeyword = function(_, kw)
             meta.__removedKeywords = meta.__removedKeywords or {}
             table.insert(meta.__removedKeywords, kw)
+            -- Real Lightroom drops the assignment; a handler that verifies by
+            -- reading keywords back must see that here too.
+            if type(meta.keywords) == "table" then
+                for i = #meta.keywords, 1, -1 do
+                    if meta.keywords[i] == kw then table.remove(meta.keywords, i) end
+                end
+            end
         end,
         setRawMetadata = function(_, key, value)
             meta[key] = value
@@ -293,14 +300,29 @@ function M.fakePhoto(meta)
 end
 
 -- Build a fake keyword (catalog:getKeywords() entries).
-function M.fakeKeyword(name, photoCount)
+-- opts.children: child keywords; opts.parent: parent keyword;
+-- opts.photos: real photo objects (else photoCount empty stubs are returned);
+-- opts.refuseRename: setAttributes answers false (a sibling conflict).
+function M.fakeKeyword(name, photoCount, opts)
+    opts = opts or {}
+    local currentName = name
     return {
-        localIdentifier = "kw-" .. name,
-        getName = function() return name end,
+        localIdentifier = opts.id or ("kw-" .. name),
+        getName = function() return currentName end,
         getPhotos = function()
             local photos = {}
+            if opts.photos then
+                for _, photo in ipairs(opts.photos) do table.insert(photos, photo) end
+            end
             for _ = 1, (photoCount or 0) do table.insert(photos, {}) end
             return photos
+        end,
+        getChildren = function() return opts.children or {} end,
+        getParent = function() return opts.parent end,
+        setAttributes = function(_, info)
+            if opts.refuseRename then return false end
+            if info.keywordName ~= nil then currentName = info.keywordName end
+            return true
         end,
     }
 end
@@ -333,18 +355,30 @@ function M.fakeFolder(opts)
 end
 
 -- Build a fake collection.
-function M.fakeCollection(name, photos)
+function M.fakeCollection(name, photos, opts)
     photos = photos or {}
+    opts = opts or {}
     local addedPhotos = {}
     return {
         getName = function() return name end,
-        type = function() return "LrCollection" end,
+        type = function() return opts.smart and "LrSmartCollection" or "LrCollection" end,
+        isSmartCollection = function() return opts.smart == true end,
         getPhotos = function() return photos end,
         addPhotos = function(_, ps)
             for _, p in ipairs(ps) do
                 table.insert(addedPhotos, p)
                 table.insert(photos, p)
             end
+        end,
+        removePhotos = function(_, ps)
+            for _, p in ipairs(ps) do
+                for i = #photos, 1, -1 do
+                    if photos[i] == p then table.remove(photos, i) end
+                end
+            end
+        end,
+        delete = function()
+            if opts.onDelete then opts.onDelete() end
         end,
         getAddedPhotos = function() return addedPhotos end,
     }
@@ -456,6 +490,17 @@ local copyCounter = 0
         getChildCollections = function() return collections end,
         getChildCollectionSets = function() return collectionSets end,
         getFolders = function() return opts.folders or {} end,
+        getFolderByPath = function(_, wanted)
+            local function walk(list)
+                for _, folder in ipairs(list) do
+                    if folder:getPath() == wanted then return folder end
+                    local found = walk(folder:getChildren() or {})
+                    if found then return found end
+                end
+                return nil
+            end
+            return walk(opts.folders or {})
+        end,
         getKeywords = function() return opts.keywords or {} end,
         getCurrentViewFilter = function() return currentViewFilter end,
         setViewFilter = function(_, filter)

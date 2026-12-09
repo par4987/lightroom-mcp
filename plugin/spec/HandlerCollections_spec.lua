@@ -6,6 +6,7 @@ local function setup(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
+        LrTasks = { sleep = function() end },
     })
     package.loaded.HandlerCollections = nil
     return catalog, require 'HandlerCollections'
@@ -166,6 +167,90 @@ describe("HandlerCollections.createCollectionSet", function()
         assert.has_error(function()
             Handler.createCollectionSet({ name = "2026", parent_set_name = "no existe" })
         end, "Parent collection set not found: no existe")
+    end)
+end)
+
+describe("HandlerCollections.removeFromCollection", function()
+    it("removes members, reports non-members and missing ids", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
+        local coll = helper.fakeCollection("Viaje", { p1 })
+        local _, Handler = setup({ photos = { p1, p2 }, collections = { coll } })
+
+        local r = Handler.removeFromCollection({
+            collection_name = "Viaje", photo_ids = { "1", "2", "ghost" },
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.removed)
+        assert.are.same({ "2" }, r.not_in_collection)
+        assert.are.same({ "ghost" }, r.missing)
+        assert.are.equal(0, #coll:getPhotos())
+    end)
+
+    it("fails honestly when Lightroom keeps the photo in the collection", function()
+        -- Measured shape of a refused removal: removePhotos does nothing and
+        -- the membership read still lists the photo after the gate.
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local coll = helper.fakeCollection("Viaje", { p1 })
+        coll.removePhotos = function() end
+        local _, Handler = setup({ photos = { p1 }, collections = { coll } })
+
+        assert.has_error(function()
+            Handler.removeFromCollection({ collection_name = "Viaje", photo_ids = { "1" } })
+        end, "Lightroom kept 1 photo(s) in the collection")
+    end)
+
+    it("refuses a smart collection: its rules decide membership", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local smart = helper.fakeCollection("Best", { p1 }, { smart = true })
+        local _, Handler = setup({ photos = { p1 }, collections = { smart } })
+
+        assert.has_error(function()
+            Handler.removeFromCollection({ collection_name = "Best", photo_ids = { "1" } })
+        end, "Cannot remove photos from a smart collection: its rules decide membership")
+        assert.are.equal(1, #smart:getPhotos())
+    end)
+
+    it("validates inputs and an unknown collection", function()
+        local _, Handler = setup({})
+        assert.has_error(function() Handler.removeFromCollection({ photo_ids = { "1" } }) end,
+            "collection_name is required")
+        assert.has_error(function() Handler.removeFromCollection({ collection_name = "X" }) end,
+            "photo_ids is required")
+        assert.has_error(function()
+            Handler.removeFromCollection({ collection_name = "X", photo_ids = { "1" } })
+        end, "Collection not found: X")
+    end)
+end)
+
+describe("HandlerCollections.deleteCollection", function()
+    it("deletes the collection and reports how many photos it held", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local collections = {}
+        local target
+        target = helper.fakeCollection("Borrar", { p1 }, {
+            onDelete = function()
+                for i, coll in ipairs(collections) do
+                    if coll == target then table.remove(collections, i) end
+                end
+            end,
+        })
+        collections[1] = target
+        local _, Handler = setup({ collections = collections })
+
+        local r = Handler.deleteCollection({ collection_name = "Borrar" })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.photo_count)
+        assert.are.equal(0, #collections)
+        assert.is_not_nil(r.message:find("stay in the catalog", 1, true))
+    end)
+
+    it("errors when the collection does not exist", function()
+        local _, Handler = setup({})
+        assert.has_error(function() Handler.deleteCollection({ collection_name = "Nada" }) end,
+            "Collection not found: Nada")
     end)
 end)
 

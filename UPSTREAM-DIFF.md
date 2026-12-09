@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 68 contra 72 herramientas
+## Inventario: 73 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **68** |
+| Herramientas en nuestro fork | **73** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **39** |
+| Compartidas (mismo nombre) | **44** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **33** |
+| Solo en upstream | **28** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -120,11 +120,13 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Validación en vivo del lote (2026-12-08, LrC 16.0.1):** sobre copias virtuales. Funcionaron `include_path`, `dry_run` (copy y preset), `items[]` (2 fotos), `sections` (180 claves con developSettings, máscaras aparte, default compacto intacto), `match_photo_style` (con snapshot previo), `set_gps` (verificado), `set_ai_metadata`/`get_ai_metadata` y `delete_develop_snapshot`. Dos hallazgos reales corregidos: los campos privados de IA necesitan `LrMetadataProvider` declarado en `Info.lua` (nuevo `AiMetadataDefinition.lua`), y `deleteDevelopSnapshot` no borra nada en 16.0.1 salvo que la foto esté activa en Revelar (ahora se activa y se restaura la vista; además se prueban los dos ids posibles y solo se declara éxito cuando la lista ya no la tiene). Limitación que queda: las escrituras IPTC de texto (`title`, `city`, …) son rechazadas por 16.0.1 con `Unknown key`, también en el `batch_metadata` preexistente; GPS no. Al terminar se quitaron las copias virtuales de prueba (0 artefactos).
 
+**Sexto lote (2026-12-09, 73 herramientas):** `remove_from_collection`, `delete_collection`, `get_folder_photos`, `rename_keyword` y `remove_keyword_subtree`. Validado en vivo: `get_folder_photos` (137 fotos de una carpeta), alta/remoción/borrado de una colección de prueba, renombrado de keyword sin cambio de nombre, y `remove_keyword_subtree` quitando un keyword existente de una copia virtual (el original quedó intacto). Tres falsos negativos de verificación corregidos al medirlos: dentro del write gate Lightroom sirve la pertenencia previa (colección y keywords), así que la verificación corre después del gate con reintento acotado; y `list_keywords` devolvía entradas sin nombre porque el acceso a keywords cede el turno y estaba en un `pcall` llano (ahora `LrTasks.pcall`, dentro del gate de lectura). Quedan 28 herramientas del upstream sin portar, casi todas variantes de nombre de las nuestras o del grupo de máscaras avanzadas (`combine_mask`, `create_mask_batch`, `edit_mask_point_colors`), spots (`update_spot`, `delete_spot`), lens blur, presets de exportación y `export_photo_metadata`.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **474 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **488 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

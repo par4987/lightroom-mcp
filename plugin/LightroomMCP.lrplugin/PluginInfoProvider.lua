@@ -267,6 +267,12 @@ local DISPATCH = {
     set_ai_metadata = HandlerAiMetadata.setAiMetadata,
     get_ai_metadata = HandlerAiMetadata.getAiMetadata,
     match_photo_style = HandlerDevelop.matchPhotoStyle,
+    -- Collection membership, folder photos and the keyword tree.
+    remove_from_collection = HandlerCollections.removeFromCollection,
+    delete_collection = HandlerCollections.deleteCollection,
+    get_folder_photos = HandlerCatalog.getFolderPhotos,
+    rename_keyword = HandlerCatalog.renameKeyword,
+    remove_keyword_subtree = HandlerCatalog.removeKeywordSubtree,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

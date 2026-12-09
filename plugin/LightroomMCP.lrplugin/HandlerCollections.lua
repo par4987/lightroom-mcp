@@ -1,4 +1,5 @@
 local LrApplication = import 'LrApplication'
+local LrTasks = import 'LrTasks'
 
 local PhotoLookup = require 'PhotoLookup'
 local PhotoFields = require 'PhotoFields'
@@ -262,6 +263,118 @@ end
 -- filename, rating, label). Ported from lightroom-cli getCollectionPhotos,
 -- which addresses collections by localIdentifier; names fit this fork's
 -- conventions better (list_collections exposes names).
+
+-- =====================================================================
+-- remove_from_collection / delete_collection
+-- =====================================================================
+
+function CollectionsHandler.removeFromCollection(args)
+    args = args or {}
+    if type(args.collection_name) ~= "string" or args.collection_name == "" then
+        error("collection_name is required")
+    end
+    if not args.photo_ids or #args.photo_ids == 0 then
+        error("photo_ids is required")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local removed, notInCollection, missing = 0, {}, {}
+    local toRemove = {}
+
+    catalog:withWriteAccessDo("Remove From Collection", function()
+        local target = findCollection(catalog, args.collection_name)
+        if not target then error("Collection not found: " .. args.collection_name) end
+        if target:isSmartCollection() then
+            error("Cannot remove photos from a smart collection: its rules decide membership")
+        end
+
+        local members = {}
+        for _, photo in ipairs(target:getPhotos() or {}) do members[photo] = true end
+
+        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
+            if not entry.photo then
+                missing[#missing + 1] = tostring(entry.id)
+            elseif not members[entry.photo] then
+                notInCollection[#notInCollection + 1] = tostring(entry.id)
+            else
+                toRemove[#toRemove + 1] = entry.photo
+            end
+        end
+
+        if #toRemove > 0 then
+            target:removePhotos(toRemove)
+            removed = #toRemove
+        end
+    end)
+
+    -- Verify AFTER the write gate returns. Inside it, getPhotos() served the
+    -- pre-removal membership back and a successful removal was reported as a
+    -- failure ("Lightroom kept a photo in the collection", measured live).
+    if removed > 0 then
+        local still = removed
+        local waited = 0
+        while waited < 5 and still > 0 do
+            still = 0
+            catalog:withReadAccessDo(function()
+                local target = findCollection(catalog, args.collection_name)
+                if not target then return end
+                local members = {}
+                for _, photo in ipairs(target:getPhotos() or {}) do members[photo] = true end
+                for _, photo in ipairs(toRemove) do
+                    if members[photo] then still = still + 1 end
+                end
+            end)
+            if still > 0 then
+                LrTasks.sleep(0.2)
+                waited = waited + 0.2
+            end
+        end
+        if still > 0 then
+            error(string.format("Lightroom kept %d photo(s) in the collection", still))
+        end
+    end
+
+    Log.info(string.format("removeFromCollection('%s'): %d removed", args.collection_name, removed))
+    return {
+        success = true,
+        collection = args.collection_name,
+        removed = removed,
+        not_in_collection = notInCollection,
+        missing = missing,
+    }
+end
+
+function CollectionsHandler.deleteCollection(args)
+    args = args or {}
+    if type(args.collection_name) ~= "string" or args.collection_name == "" then
+        error("collection_name is required")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photoCount, name = 0, nil
+
+    catalog:withWriteAccessDo("Delete Collection", function()
+        local target = findCollection(catalog, args.collection_name)
+        if not target then error("Collection not found: " .. args.collection_name) end
+        name = target:getName()
+        photoCount = #(target:getPhotos() or {})
+        target:delete()
+    end)
+
+    local still = nil
+    catalog:withReadAccessDo(function() still = findCollection(catalog, args.collection_name) end)
+    if still then error("Lightroom did not delete the collection") end
+
+    Log.info(string.format("deleteCollection('%s'): %d photo(s) kept in catalog", tostring(name), photoCount))
+    return {
+        success = true,
+        collection = name,
+        photo_count = photoCount,
+        message = string.format(
+            "Deleted collection '%s' (%d photo(s) stay in the catalog).",
+            tostring(name), photoCount),
+    }
+end
 
 function CollectionsHandler.getCollectionPhotos(args)
     if type(args.collection_name) ~= "string" or args.collection_name == "" then

@@ -45,6 +45,11 @@ const CORE_TOOLS = [
   "set_ai_metadata",
   "get_ai_metadata",
   "undo_last_step",
+  "remove_from_collection",
+  "delete_collection",
+  "get_folder_photos",
+  "rename_keyword",
+  "remove_keyword_subtree",
 ] as const;
 
 const DEVELOP_TOOLS = [

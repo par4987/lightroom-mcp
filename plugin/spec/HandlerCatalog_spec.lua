@@ -6,11 +6,149 @@ local function setup(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
+        LrTasks = { sleep = function() end, pcall = function(fn, ...) return pcall(fn, ...) end },
     })
     package.loaded.HandlerCatalog = nil
     local Handler = require 'HandlerCatalog'
     return Handler, catalog
 end
+
+describe("HandlerCatalog.getFolderPhotos", function()
+    it("lists one folder's photos with paging", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/f/a.jpg", fileName = "a.jpg", rating = 5 })
+        local p2 = helper.fakePhoto({ id = "2", path = "/f/b.jpg", fileName = "b.jpg" })
+        local Handler, _ = setup({
+            folders = {
+                helper.fakeFolder({ name = "f", path = "C:/fotos/f", photos = { p1, p2 } }),
+            },
+        })
+
+        local r = Handler.getFolderPhotos({ folder_path = "C:/fotos/f", limit = 1 })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.count)
+        assert.are.equal(1, #r.photos)
+        assert.are.equal("1", r.photos[1].id)
+        assert.is_true(r.has_more)
+    end)
+
+    it("errors on an unknown folder and requires the path", function()
+        local Handler = setup({})
+        assert.has_error(function() Handler.getFolderPhotos({}) end, "folder_path is required")
+        assert.has_error(function()
+            Handler.getFolderPhotos({ folder_path = "C:/nope" })
+        end, "Folder not found: C:/nope")
+    end)
+end)
+
+describe("HandlerCatalog.renameKeyword", function()
+    local function tree()
+        local children = {}
+        local animals = helper.fakeKeyword("Animals", 0, { id = "kw-a", children = children })
+        local cat = helper.fakeKeyword("Cat", 3, { id = "kw-cat", parent = animals })
+        table.insert(children, cat)
+        return { animals }, cat
+    end
+
+    it("renames by full path, ignoring case, and keeps the tree", function()
+        local keywords, cat = tree()
+        local Handler = setup({ keywords = keywords })
+
+        local r = Handler.renameKeyword({ keyword = "animals|cat", new_name = "Feline" })
+
+        assert.is_true(r.success)
+        assert.are.equal("Animals|Cat", r.old_path)
+        assert.are.equal("Animals|Feline", r.new_path)
+        assert.are.equal(3, r.photo_count)
+        assert.are.equal("Feline", cat:getName())
+    end)
+
+    it("refuses a sibling conflict and a path as the new name", function()
+        local keywords, cat = tree()
+        cat.setAttributes = function() return false end
+        local Handler = setup({ keywords = keywords })
+
+        assert.has_error(function()
+            Handler.renameKeyword({ keyword = "Cat", new_name = "Perro" })
+        end, "Lightroom refused the rename: a sibling keyword already has that name")
+        assert.has_error(function()
+            Handler.renameKeyword({ keyword = "Cat", new_name = "Animals|Perro" })
+        end, "new_name must be a single name, not a path")
+    end)
+
+    it("rejects an ambiguous bare name and an unknown keyword", function()
+        -- Two nested "Cat" nodes under different parents: no top-level path
+        -- can disambiguate the bare name.
+        local animalChildren, dogChildren = {}, {}
+        local animals = helper.fakeKeyword("Animals", 0, { id = "kw-a", children = animalChildren })
+        local dogs = helper.fakeKeyword("Dogs", 0, { id = "kw-d", children = dogChildren })
+        table.insert(animalChildren, helper.fakeKeyword("Cat", 1, { id = "kw-c1", parent = animals }))
+        table.insert(dogChildren, helper.fakeKeyword("Cat", 1, { id = "kw-c2", parent = dogs }))
+        local Handler = setup({ keywords = { animals, dogs } })
+
+        assert.has_error(function()
+            Handler.renameKeyword({ keyword = "Cat", new_name = "X" })
+        end, "Keyword name is ambiguous: 'Cat' matches several nodes. Use a 'Parent|Child' path.")
+        assert.has_error(function()
+            Handler.renameKeyword({ keyword = "Nope", new_name = "X" })
+        end, "Keyword not found: Nope")
+    end)
+end)
+
+describe("HandlerCatalog.removeKeywordSubtree", function()
+    it("detaches the whole subtree from the given photos and verifies", function()
+        local children = {}
+        local animals = helper.fakeKeyword("Animals", 0, { id = "kw-a", children = children })
+        local cat = helper.fakeKeyword("Cat", 0, { id = "kw-cat", parent = animals })
+        table.insert(children, cat)
+        local dog = helper.fakeKeyword("Dog", 0, { id = "kw-dog" })
+        local p1 = helper.fakePhoto({ id = "1", keywords = { cat, dog } })
+        local Handler = setup({ photos = { p1 }, keywords = { animals, dog } })
+
+        local r = Handler.removeKeywordSubtree({ parent = "Animals", photo_ids = { "1" } })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.updated)
+        assert.are.equal(1, r.removed)
+        assert.are.same({ dog }, p1.getRawMetadata(p1, "keywords"))
+    end)
+
+    it("works catalog-wide and rejects combining it with photo_ids", function()
+        local parent = helper.fakeKeyword("AI Keywords", 0, { id = "kw-ai" })
+        local p1 = helper.fakePhoto({ id = "1", keywords = { parent } })
+        parent.getPhotos = function() return { p1 } end
+        local Handler = setup({ keywords = { parent } })
+
+        assert.has_error(function()
+            Handler.removeKeywordSubtree({ parent = "AI Keywords", photo_ids = { "1" }, catalog_wide = true })
+        end, "photo_ids and catalog_wide cannot be used together")
+
+        local r = Handler.removeKeywordSubtree({ parent = "AI Keywords", catalog_wide = true })
+        assert.is_true(r.success)
+        assert.are.equal(1, r.updated)
+    end)
+
+    it("requires a target and an existing parent", function()
+        local Handler = setup({})
+        assert.has_error(function() Handler.removeKeywordSubtree({ parent = "X" }) end,
+            "photo_ids is required unless catalog_wide is true")
+        assert.has_error(function()
+            Handler.removeKeywordSubtree({ parent = "X", photo_ids = { "1" } })
+        end, "Keyword not found: X")
+    end)
+
+    it("fails honestly when Lightroom keeps the assignment", function()
+        -- Measured shape of a refused removal: removeKeyword does nothing.
+        local parent = helper.fakeKeyword("Tags", 0, { id = "kw-t" })
+        local p1 = helper.fakePhoto({ id = "1", keywords = { parent } })
+        p1.removeKeyword = function() end
+        local Handler = setup({ photos = { p1 }, keywords = { parent } })
+
+        assert.has_error(function()
+            Handler.removeKeywordSubtree({ parent = "Tags", photo_ids = { "1" } })
+        end, "Lightroom kept 1 keyword assignment(s) of the subtree")
+    end)
+end)
 
 describe("HandlerCatalog.listFolders", function()
     it("lists root folders with photo counts", function()
