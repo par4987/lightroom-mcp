@@ -130,6 +130,10 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Décimo lote (2026-12-09, 81 herramientas):** `update_gradient_mask` y `create_mask_batch`. La primera mueve/redimensiona una máscara linear o radial existente conservando sliders, rotación, inversión y feather no indicados; la segunda repite la misma máscara local en 1-20 fotos con errores aislados y deadline. Validado en vivo: mover una radial (Left/Right/Top/Bottom nuevos) y un batch linear de 2 fotos. El guard encontró un bug preexistente: a una máscara linear se le ponían los defaults radiales `Midpoint/Roundness/Version`, que Lightroom descarta, y la escritura entera se revertía. Ahora esos defaults solo se aplican a máscaras radiales; los campos que vienen de un template se siguen clonando.
 
+**Investigación de formatos estructurados (2026-12-09):** escaneadas 60 fotos de la carpeta de pruebas buscando muestras ya guardadas de spots (`RetouchInfo`) y máscaras de pincel (`Mask/Paint`): solo aparecieron 2 `Mask/Image`, ninguna muestra. Sin un ejemplo real no se portan esos formatos: el string de spot no etiqueta sus grupos finales y los dabs del pincel tienen un esquema propio. Se necesita una sesión de Lightroom con una copia virtual donde se dibuje a mano un spot y una máscara de pincel; después se leen las estructuras y se implementan sin adivinar.
+
+**Lens Blur (2026-12-09):** el port se implementó y se revirtió. `LrDevelopController.getValue('LensBlurActive')` responde, pero `setValue('LensBlurActive', true)` no tuvo efecto en esta instalación de LrC 16.0.1 (los controles siguen `unavailable` y nada quedó guardado en `LensBlur`). El upstream maneja la misma API, así que probablemente depende del panel abierto o de la GPU; no se deja una herramienta que no funciona.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
