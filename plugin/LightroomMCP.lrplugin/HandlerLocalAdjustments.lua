@@ -426,7 +426,14 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
     else
         maskEntry = {}
         for k, v in pairs(MASK_DEFAULTS) do
-            maskEntry[k] = v
+            -- Midpoint/Roundness/Version are radial-only defaults: Lightroom
+            -- drops them from a linear gradient, and GuardedMaskWrite rightly
+            -- reports that as a write it did not keep (measured live: a linear
+            -- batch failed on exactly these three and was rolled back).
+            if not (maskType == "linear"
+                and (k == "Midpoint" or k == "Roundness" or k == "Version")) then
+                maskEntry[k] = v
+            end
         end
     end
     maskEntry.What = maskWhat
@@ -437,6 +444,8 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
     for k, v in pairs(geometry) do
         maskEntry[k] = v
     end
+
+
 
     -- A new adjustment carries exactly one mask; drop any masks the template
     -- carried over from a multi-mask correction.
@@ -651,6 +660,181 @@ function LocalAdjustmentsHandler.setMaskAdjustments(args)
         message = verified
             and "Applied adjustments to the existing mask."
             or "Write completed but no slider value actually changed (already at the requested value?).",
+    }
+end
+
+-- =====================================================================
+-- update_gradient_mask / create_mask_batch
+-- =====================================================================
+
+local function findMaskComponent(corrections, maskId)
+    local wanted = tostring(maskId)
+    for _, correction in ipairs(corrections or {}) do
+        if type(correction) == "table" and type(correction.CorrectionMasks) == "table" then
+            for _, mask in ipairs(correction.CorrectionMasks) do
+                if type(mask) == "table" and tostring(mask.MaskID) == wanted then
+                    return correction, mask
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+-- LuaJIT has math.atan2; Lua 5.3+ only has the two-argument math.atan.
+local function atan2(y, x)
+    if math.atan2 then return math.atan2(y, x) end
+    return math.atan(y, x)
+end
+
+-- Rebuild a linear mask's geometry from its stored endpoints, with the
+-- requested fields overridden: an update must not silently reset what the
+-- caller did not mention.
+local function mergedLinearGeometry(args, mask)
+    local zeroX = tonumber(mask.ZeroX) or 0
+    local zeroY = tonumber(mask.ZeroY) or 0
+    local fullX = tonumber(mask.FullX) or 1
+    local fullY = tonumber(mask.FullY) or 1
+    local dx = (fullX - zeroX) / 2
+    local dy = (fullY - zeroY) / 2
+    local span = math.max(0.02, 2 * math.sqrt(dx * dx + dy * dy))
+    return linearMaskGeometry({
+        center_x = args.center_x or ((zeroX + fullX) / 2),
+        center_y = args.center_y or ((zeroY + fullY) / 2),
+        angle = args.angle or math.deg(atan2(dx, -dy)),
+        span = args.span or span,
+    })
+end
+
+local function mergedRadialGeometry(args, mask)
+    local left = tonumber(mask.Left) or 0.2
+    local right = tonumber(mask.Right) or 0.8
+    local top = tonumber(mask.Top) or 0.2
+    local bottom = tonumber(mask.Bottom) or 0.8
+    local invert
+    if args.invert ~= nil then invert = args.invert == true
+    else invert = mask.Flipped == true end
+    local geometry = radialMaskGeometry({
+        center_x = args.center_x or ((left + right) / 2),
+        center_y = args.center_y or ((top + bottom) / 2),
+        radius_x = args.radius_x or args.radius or ((right - left) / 2),
+        radius_y = args.radius_y or args.radius or ((bottom - top) / 2),
+        feather = args.feather or tonumber(mask.Feather) or 50,
+        invert = invert,
+    })
+    -- Rotation is not something radialMaskGeometry derives; keep it.
+    geometry.Angle = tonumber(mask.Angle) or 0
+    return geometry
+end
+
+function LocalAdjustmentsHandler.updateGradientMask(args)
+    args = args or {}
+    if args.photo_id == nil or args.photo_id == "" then
+        error("photo_id is required")
+    end
+    if args.mask_id == nil or args.mask_id == "" then
+        error("mask_id is required (from list_masks)")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local _, mask = findMaskComponent(readCorrections(photo), args.mask_id)
+    if not mask then
+        error("No mask with id " .. tostring(args.mask_id) .. " on this photo (check list_masks)")
+    end
+    local what = mask.What
+    if what ~= LINEAR_MASK and what ~= RADIAL_MASK then
+        error("Mask " .. tostring(args.mask_id) .. " is " .. tostring(what)
+            .. ", not a gradient or radial mask; only those can be moved")
+    end
+
+    local geometry = (what == LINEAR_MASK)
+        and mergedLinearGeometry(args, mask)
+        or mergedRadialGeometry(args, mask)
+
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = "MCP Update Gradient Mask",
+        build = function(previous)
+            local _, target = findMaskComponent(previous, args.mask_id)
+            if not target then
+                error("mask " .. tostring(args.mask_id) .. " disappeared before the write")
+            end
+            for key, value in pairs(geometry) do target[key] = value end
+            return previous
+        end,
+    })
+
+    Log.info(string.format("updateGradientMask(%s): %s", tostring(args.mask_id), tostring(what)))
+    return {
+        success = true,
+        photo_id = photo.localIdentifier,
+        mask_id = tostring(args.mask_id),
+        mask_type = what == LINEAR_MASK and "linear" or "radial",
+        geometry = geometry,
+    }
+end
+
+local MAX_MASK_BATCH = 20
+local MASK_BATCH_DEADLINE_S = 240
+
+-- The same local mask on several photos, one guarded write each. A per-photo
+-- failure (a rejected geometry, a photo that cannot render) is reported in its
+-- entry and the batch continues; the deadline returns the rest as remaining.
+function LocalAdjustmentsHandler.createMaskBatch(args)
+    args = args or {}
+    local ids = args.photo_ids
+    if type(ids) ~= "table" or #ids == 0 or #ids > MAX_MASK_BATCH then
+        error("photo_ids must contain 1 to " .. MAX_MASK_BATCH .. " photo IDs")
+    end
+    if args.mask_type ~= "linear" and args.mask_type ~= "radial" then
+        error("mask_type must be 'linear' or 'radial'")
+    end
+
+    local shared = {}
+    for key, value in pairs(args) do
+        if key ~= "photo_ids" then shared[key] = value end
+    end
+
+    local deadline = os.time() + MASK_BATCH_DEADLINE_S
+    local results, remaining, applied, failed = {}, {}, 0, 0
+    for index, id in ipairs(ids) do
+        if os.time() >= deadline then
+            for rest = index, #ids do remaining[#remaining + 1] = ids[rest] end
+            break
+        end
+        local callArgs = {}
+        for key, value in pairs(shared) do callArgs[key] = value end
+        callArgs.photo_id = id
+
+        local ok, result = LrTasks.pcall(function()
+            return LocalAdjustmentsHandler.addLocalAdjustment(callArgs)
+        end)
+        if ok and result.success then
+            applied = applied + 1
+            results[#results + 1] = {
+                photo_id = id, success = true,
+                masks_after = result.masks_after, message = result.message,
+            }
+        else
+            failed = failed + 1
+            results[#results + 1] = {
+                photo_id = id, success = false,
+                error = ok and result.message or tostring(result),
+            }
+        end
+    end
+
+    Log.info(string.format("createMaskBatch: %d applied, %d failed, %d remaining",
+        applied, failed, #remaining))
+    return {
+        success = failed == 0,
+        requested = #ids,
+        applied = applied,
+        failed = failed,
+        results = results,
+        complete = #remaining == 0,
+        remaining_ids = remaining,
     }
 end
 

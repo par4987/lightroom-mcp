@@ -281,6 +281,9 @@ local DISPATCH = {
     update_spot = HandlerSpots.updateSpot,
     delete_spot = HandlerSpots.deleteSpot,
     export_photo_metadata = HandlerExport.exportPhotoMetadata,
+    -- Gradient geometry updates and batch mask creation.
+    update_gradient_mask = HandlerLocalAdjustments.updateGradientMask,
+    create_mask_batch = HandlerLocalAdjustments.createMaskBatch,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

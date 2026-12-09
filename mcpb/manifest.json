@@ -349,6 +349,14 @@
     {
       "name": "get_photo_previews",
       "description": "Render and attach previews for several photos at once."
+    },
+    {
+      "name": "update_gradient_mask",
+      "description": "Move or resize an existing gradient/radial mask."
+    },
+    {
+      "name": "create_mask_batch",
+      "description": "Add the same local mask to several photos."
     }
   ],
   "user_config": {

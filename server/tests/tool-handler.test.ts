@@ -129,8 +129,10 @@ describe('createCallToolHandler photo analysis', () => {
     expect(result.isError).toBeUndefined();
     const images = result.content.filter((block) => block.type === 'image');
     expect(images).toHaveLength(2);
-    const summary = JSON.parse((result.content[0] as { type: "text"; text: string }).text);
-    expect(summary.previews.map((p: { image_index: number }) => p.image_index)).toEqual([1, 2]);
+    const summary = JSON.parse(
+      (result.content[0] as { type: "text"; text: string }).text,
+    ) as { previews: { image_index?: number }[] };
+    expect(summary.previews.map((p) => p.image_index)).toEqual([1, 2]);
     expect(result.structuredContent).toMatchObject({ complete: true, bytes: expect.any(Number) });
   });
 

@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 79 contra 72 herramientas
+## Inventario: 81 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **79** |
+| Herramientas en nuestro fork | **81** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **50** |
+| Compartidas (mismo nombre) | **52** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **22** |
+| Solo en upstream | **20** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -128,11 +128,13 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Noveno lote (2026-12-09, 79 herramientas):** `get_photo_previews`, previews en lote para culling. El plugin renderiza una foto por pedido (reutiliza el pipeline de `get_photo_preview` con tamaño configurable); el servidor arma el lote con deadline de 60 s, adjunta hasta 6 imágenes / 8 MiB, indexa cada foto (`image_index`) y aísla los errores. Validado en vivo: dos fotos devolvieron dos bloques de imagen (68 012 bytes) con índices 1 y 2.
 
+**Décimo lote (2026-12-09, 81 herramientas):** `update_gradient_mask` y `create_mask_batch`. La primera mueve/redimensiona una máscara linear o radial existente conservando sliders, rotación, inversión y feather no indicados; la segunda repite la misma máscara local en 1-20 fotos con errores aislados y deadline. Validado en vivo: mover una radial (Left/Right/Top/Bottom nuevos) y un batch linear de 2 fotos. El guard encontró un bug preexistente: a una máscara linear se le ponían los defaults radiales `Midpoint/Roundness/Version`, que Lightroom descarta, y la escritura entera se revertía. Ahora esos defaults solo se aplican a máscaras radiales; los campos que vienen de un template se siguen clonando.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **507 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **517 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

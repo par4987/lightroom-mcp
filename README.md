@@ -4,7 +4,7 @@
 
 > Publicado en npm como **`@pired/lightroom-mcp`** — `npm i -g @pired/lightroom-mcp` · `npx -y @pired/lightroom-mcp`.
 > Fork extendido de [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) (MIT).
-> Mantiene **las 18 herramientas originales** y agrega **58 herramientas nuevas** (**79 en total**).
+> Mantiene **las 18 herramientas originales** y agrega **60 herramientas nuevas** (**81 en total**).
 
 ---
 
@@ -56,6 +56,8 @@
 | `delete_masks` | Borra varias máscaras de una foto por id en una sola escritura protegida, verificando el conteo restante. |
 | `invert_mask` | Invierte una máscara por id: en el lugar o como copia invertida con los mismos ajustes. Pasa por el guard de máscaras: si Lightroom no conserva el cambio, revierte y lo reporta. |
 | `update_spot` / `delete_spot` | Reescribe la geometría de un spot por índice (x, y, radio, tipo, origen) o lo borra (con `confirm`). Verifican tras forzar recomputo. |
+| `update_gradient_mask` | Mueve o redimensiona una máscara degradada/radial existente por `mask_id`, sin tocar sus sliders y conservando la geometría que no se indica. Pasa por el guard. |
+| `create_mask_batch` | Aplica la misma máscara local (linear/radial + sliders) a 1-20 fotos con una escritura protegida por foto; errores aislados y deadline de 240 s con `remaining_ids`. |
 | `export_photo_metadata` | Exporta metadatos de hasta 1000 fotos a un único JSON en disco (ruta, fecha, dimensiones, rating, título, descripción, GPS, ubicación IPTC, keywords y sus rutas), sin ajustes de revelado. Se niega a pisar un archivo existente salvo `overwrite`. |
 | `rotate_photo` | Rotación 90° izquierda/derecha en lote. |
 | `remove_from_catalog` | Quita fotos del catálogo (NO borra archivos) — **exige `confirm: true`**. |
@@ -179,7 +181,7 @@ El servidor es **MCP estándar sobre stdio** — funciona con cualquier cliente 
 
 ### Filtrar herramientas (`LIGHTROOM_MCP_TOOLS`)
 
-Con 79 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
+Con 81 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
 
 ```json
 "env": { "LIGHTROOM_MCP_TOOLS": "search_photos,get_photo_preview,set_develop_settings,copy_develop_settings" }
@@ -450,7 +452,7 @@ node manual-test.mjs                          # sonda TCP directa (sin MCP)
 
 Estructura del repo:
 
-- `server/` — servidor MCP en TypeScript (contratos de las 79 herramientas en `src/tool-contracts.ts`).
+- `server/` — servidor MCP en TypeScript (contratos de las 81 herramientas en `src/tool-contracts.ts`).
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.

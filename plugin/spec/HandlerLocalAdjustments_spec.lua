@@ -693,3 +693,194 @@ describe("HandlerLocalAdjustments.setMaskAdjustments", function()
         end, "at least one adjustment setting is required (e.g. exposure, contrast, saturation)")
     end)
 end)
+
+describe("HandlerLocalAdjustments mask fields by type", function()
+    it("does not put radial-only fields on a linear mask", function()
+        -- Lightroom drops them from a linear gradient; the guard then reports
+        -- the write as not kept and rolls it back (measured live).
+        local photo = makePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { photo } })
+
+        Handler.addLocalAdjustment({ photo_id = "1", mask_type = "linear", exposure = 0.2 })
+
+        local mask = photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1]
+        assert.are.equal("Mask/Gradient", mask.What)
+        assert.is_nil(mask.Midpoint)
+        assert.is_nil(mask.Roundness)
+        assert.is_nil(mask.Version)
+    end)
+
+    it("keeps them on a radial mask", function()
+        local photo = makePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { photo } })
+
+        Handler.addLocalAdjustment({ photo_id = "1", mask_type = "radial", exposure = 0.2 })
+
+        local mask = photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1]
+        assert.are.equal("Mask/CircularGradient", mask.What)
+        assert.are.equal(50, mask.Midpoint)
+    end)
+end)
+
+describe("HandlerLocalAdjustments.updateGradientMask", function()
+    local function linearPhoto(maskId)
+        local existing = sampleCorrection()
+        existing.CorrectionMasks[1].MaskID = maskId or "mask-move"
+        return makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { existing } },
+        })
+    end
+
+    it("moves a linear mask, keeping its sliders and the fields not given", function()
+        local photo = linearPhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.updateGradientMask({
+            photo_id = "1", mask_id = "mask-move",
+            center_x = 0.5, center_y = 0.5, angle = 90, span = 0.4,
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal("linear", r.mask_type)
+        local stored = photo.getDevelopSettings().MaskGroupBasedCorrections[1]
+        assert.are.equal(-0.075, stored.LocalExposure2012) -- sliders untouched
+        local mask = stored.CorrectionMasks[1]
+        assert.is_true(math.abs(mask.ZeroX - 0.3) < 1e-9)
+        assert.is_true(math.abs(mask.FullX - 0.7) < 1e-9)
+        assert.is_true(math.abs(mask.ZeroY - 0.5) < 1e-9)
+        assert.is_true(math.abs(mask.FullY - 0.5) < 1e-9)
+    end)
+
+    it("resizes a radial mask and keeps rotation, inversion and feather", function()
+        local radial = {
+            What = "Correction", CorrectionID = "c1", CorrectionActive = true,
+            CorrectionAmount = 1, LocalExposure2012 = 0.2,
+            CorrectionMasks = {
+                {
+                    What = "Mask/CircularGradient", MaskID = "mask-r",
+                    Top = 0.2, Left = 0.2, Bottom = 0.8, Right = 0.8,
+                    Angle = 15, Feather = 60, Flipped = true,
+                },
+            },
+        }
+        local photo = makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { radial } },
+        })
+        local _, Handler = setup({ photos = { photo } })
+
+        Handler.updateGradientMask({ photo_id = "1", mask_id = "mask-r", radius = 0.1 })
+
+        local mask = photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1]
+        assert.is_true(math.abs(mask.Left - 0.4) < 1e-9)
+        assert.is_true(math.abs(mask.Right - 0.6) < 1e-9)
+        assert.are.equal(15, mask.Angle)
+        assert.is_true(mask.Flipped)
+        assert.are.equal(60, mask.Feather)
+    end)
+
+    it("refuses unknown masks and non-gradient masks", function()
+        local ai = {
+            What = "Correction", CorrectionID = "c2",
+            CorrectionMasks = { { What = "Mask/Image", MaskID = "mask-ai" } },
+        }
+        local photo = makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { ai } },
+        })
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            Handler.updateGradientMask({ photo_id = "1", mask_id = "ghost" })
+        end, "No mask with id ghost on this photo (check list_masks)")
+        assert.has_error(function()
+            Handler.updateGradientMask({ photo_id = "1", mask_id = "mask-ai" })
+        end)
+        assert.has_error(function()
+            Handler.updateGradientMask({ photo_id = "1" })
+        end, "mask_id is required (from list_masks)")
+    end)
+
+    it("reports the rollback when Lightroom discards the geometry", function()
+        local photo = linearPhoto("mask-drop")
+        photo.applyDevelopSettings = function() end -- the write is discarded
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            Handler.updateGradientMask({ photo_id = "1", mask_id = "mask-drop", center_x = 0.1 })
+        end)
+    end)
+end)
+
+describe("HandlerLocalAdjustments.createMaskBatch", function()
+    it("adds the same mask to several photos", function()
+        local p1 = makePhoto({ id = "1", path = "/a.jpg" })
+        local p2 = makePhoto({ id = "2", path = "/b.jpg" })
+        local _, Handler = setup({ photos = { p1, p2 } })
+
+        local r = Handler.createMaskBatch({
+            photo_ids = { "1", "2" }, mask_type = "linear", exposure = 0.3,
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.applied)
+        assert.are.equal(0, r.failed)
+        assert.is_true(r.complete)
+        assert.are.same({}, r.remaining_ids)
+        for _, photo in ipairs({ p1, p2 }) do
+            assert.are.equal(1, #photo.getDevelopSettings().MaskGroupBasedCorrections)
+        end
+    end)
+
+    it("continues after a per-photo failure and reports it", function()
+        local p1 = makePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.createMaskBatch({
+            photo_ids = { "1", "ghost" }, mask_type = "linear", exposure = 0.3,
+        })
+
+        assert.is_false(r.success)
+        assert.are.equal(1, r.applied)
+        assert.are.equal(1, r.failed)
+        assert.is_false(r.results[2].success)
+        assert.is_not_nil(r.results[2].error)
+    end)
+
+    it("stops at the deadline and returns the remaining ids", function()
+        local realTime = os.time
+        local calls = 0
+        os.time = function()
+            calls = calls + 1
+            return calls * 200
+        end
+        local ok, err = pcall(function()
+            local p1 = makePhoto({ id = "1", path = "/a.jpg" })
+            local p2 = makePhoto({ id = "2", path = "/b.jpg" })
+            local _, Handler = setup({ photos = { p1, p2 } })
+
+            local r = Handler.createMaskBatch({
+                photo_ids = { "1", "2" }, mask_type = "radial", exposure = 0.2,
+            })
+
+            assert.is_false(r.complete)
+            assert.are.same({ "2" }, r.remaining_ids)
+        end)
+        os.time = realTime
+        if not ok then error(err, 0) end
+    end)
+
+    it("validates the mask type and the batch size", function()
+        local _, Handler = setup({ photos = { makePhoto({ id = "1" }) } })
+        assert.has_error(function()
+            Handler.createMaskBatch({ photo_ids = { "1" }, mask_type = "magic", exposure = 1 })
+        end, "mask_type must be 'linear' or 'radial'")
+
+        local ids = {}
+        for i = 1, 21 do ids[i] = tostring(i) end
+        assert.has_error(function()
+            Handler.createMaskBatch({ photo_ids = ids, mask_type = "linear", exposure = 1 })
+        end, "photo_ids must contain 1 to 20 photo IDs")
+    end)
+end)
