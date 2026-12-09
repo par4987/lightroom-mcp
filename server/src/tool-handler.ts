@@ -4,6 +4,7 @@ import { validateToolArgs } from "./validate-args.js";
 import { outputSchemaFor } from "./tool-contracts.js";
 import { getPhotoStats } from "./photo-stats.js";
 import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups.js";
+import { getPhotoPreviews } from "./photo-previews.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -191,6 +192,26 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     }
 
     try {
+      // Batch previews: the plugin renders one JPEG per photo, the server
+      // attaches them (capped) and reports per-photo errors.
+      if (name === "get_photo_previews") {
+        const { photo_ids, size } = args as { photo_ids: (string | number)[]; size?: number };
+        const result = await getPhotoPreviews(deps.dispatcher, photo_ids, size);
+        const summary = {
+          previews: result.previews,
+          complete: result.complete,
+          remaining_ids: result.remaining_ids,
+          bytes: result.bytes,
+        };
+        const content: ToolContentBlock[] = [
+          { type: "text", text: JSON.stringify(summary, null, 2) },
+        ];
+        for (const image of result.images) {
+          content.push({ type: "image", data: image.data, mimeType: "image/jpeg" });
+        }
+        return outputSchemaFor(name) ? { content, structuredContent: summary } : { content };
+      }
+
       // These two do their pixel work HERE, not in the plugin: Lightroom
       // renders a preview per photo to disk and the server decodes it. The
       // per-photo loop and its wall-clock deadline live in those modules, so a

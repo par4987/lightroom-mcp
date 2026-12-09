@@ -4,7 +4,7 @@
 
 > Publicado en npm como **`@pired/lightroom-mcp`** — `npm i -g @pired/lightroom-mcp` · `npx -y @pired/lightroom-mcp`.
 > Fork extendido de [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) (MIT).
-> Mantiene **las 18 herramientas originales** y agrega **57 herramientas nuevas** (**75 en total**).
+> Mantiene **las 18 herramientas originales** y agrega **58 herramientas nuevas** (**79 en total**).
 
 ---
 
@@ -65,6 +65,7 @@
 | `create_collection_set` | Conjuntos que agrupan colecciones en el panel Catálogo. |
 | `add_range_mask` | Máscaras de **rango** (luminancia/color/profundidad) con ajustes — límites honestos documentados. En LrC 16.x `depth` se rechaza: Adobe informa datos de profundidad incluso en fotos sin mapa, así que la máscara parecería válida sin seleccionar por profundidad. |
 | `toggle_mask_overlay` | Prende/apaga el overlay rojo de máscaras en Revelar para revisión visual humana. |
+| `get_photo_previews` | **Previews en lote**: renderiza y adjunta JPEGs de 1-20 fotos en orden, con índice de imagen por foto y errores aislados. Tope de 6 imágenes / 8 MiB por llamada; el resto conserva su ruta. Solo lectura. |
 | `get_photo_stats` | **Mide el render real** de hasta 20 fotos: histograma de luminancia (64 bins), luminancia media, fracciones de clipping de sombras/altas luces y nitidez (varianza del laplaciano). Decidí antes de re-renderizar; errores por foto sin perder el resto. Solo lectura. |
 | `find_duplicate_groups` | **Agrupa duplicados cercanos y ráfagas**: dHash de 64 bits del preview + hora de captura RAW. Solo agrupa si ambas están dentro de la ventana de tiempo y distancia de Hamming. Devuelve grupos parciales si se agota el tiempo. Solo lectura. |
 | `summarize_develop_settings` | **Resume tu propio estilo**: mediana/min/max de cada ajuste por cámara y banda ISO, sobre tus fotos mejor puntuadas (rating ≥ N, opcionalmente solo exportadas). Hasta 200 fotos. Solo lectura. |
@@ -178,7 +179,7 @@ El servidor es **MCP estándar sobre stdio** — funciona con cualquier cliente 
 
 ### Filtrar herramientas (`LIGHTROOM_MCP_TOOLS`)
 
-Con 75 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
+Con 79 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
 
 ```json
 "env": { "LIGHTROOM_MCP_TOOLS": "search_photos,get_photo_preview,set_develop_settings,copy_develop_settings" }
@@ -449,7 +450,7 @@ node manual-test.mjs                          # sonda TCP directa (sin MCP)
 
 Estructura del repo:
 
-- `server/` — servidor MCP en TypeScript (contratos de las 75 herramientas en `src/tool-contracts.ts`).
+- `server/` — servidor MCP en TypeScript (contratos de las 79 herramientas en `src/tool-contracts.ts`).
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.

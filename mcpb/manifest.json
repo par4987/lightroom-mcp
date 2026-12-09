@@ -345,6 +345,10 @@
     {
       "name": "export_photo_metadata",
       "description": "Write metadata of many photos to one JSON file."
+    },
+    {
+      "name": "get_photo_previews",
+      "description": "Render and attach previews for several photos at once."
     }
   ],
   "user_config": {

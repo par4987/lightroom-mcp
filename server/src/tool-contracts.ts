@@ -124,6 +124,21 @@ const OUTPUT_SCHEMAS: Record<string, Tool["outputSchema"]> = {
     },
     required: ["success", "masks", "count"],
   },
+  get_photo_previews: {
+    type: "object",
+    properties: {
+      previews: {
+        type: "array",
+        description:
+          "One entry per requested photo, in input order: requested_id plus image_index when inlined, or an error.",
+        items: { type: "object" },
+      },
+      complete: { type: "boolean" },
+      remaining_ids: { type: "array", items: { oneOf: [{ type: "string" }, { type: "number" }] } },
+      bytes: { type: "number", description: "Total bytes of the inlined images" },
+    },
+    required: ["previews", "complete"],
+  },
   get_photo_stats: {
     type: "object",
     properties: {
@@ -234,6 +249,7 @@ const READ_ONLY_TOOLS = [
   "list_develop_snapshots",
   "get_ai_metadata",
   "get_folder_photos",
+  "get_photo_previews",
 ] as const;
 
 /**
@@ -1907,6 +1923,27 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         target_ids: photoIdArray("Target photo IDs or file paths"),
       },
       required: ["reference_id", "target_ids"],
+    },
+  },
+  {
+    name: "get_photo_previews",
+    luaHandler: "HandlerPreview.getPhotoPreviews",
+    description:
+      "Render JPEG previews for 1-20 photos and attach them inline, in input order, for culling. Each entry maps requested_id to its 1-based image_index; a photo that fails carries an error and does not fail the batch. Default 256px (64-2048). At most 6 images and 8 MiB are inlined per call; the rest say why and keep their file path. At the time limit it returns complete=false and remaining_ids to retry. Read-only.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 20,
+          description: "Between 1 and 20 photo IDs or paths, in image order",
+        },
+        size: { type: "number", minimum: 64, maximum: 2048, description: "Minimum longest edge (64-2048, default 256)" },
+      },
+      required: ["photo_ids"],
     },
   },
   {

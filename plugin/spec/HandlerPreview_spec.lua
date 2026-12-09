@@ -420,6 +420,32 @@ describe("HandlerPreview.getPhotoStats", function()
     end)
 end)
 
+describe("HandlerPreview.getPhotoPreviews", function()
+    it("renders one photo at the requested size", function()
+        local photo, pid = previewPhoto({})
+        local ctx = setup({ photos = { photo } })
+
+        local r = ctx.handler.getPhotoPreviews({ photo_ids = { pid }, size = 320 })
+        ctx.restore()
+
+        assert.are.equal(pid, r.photo_id)
+        assert.is_not_nil(r.file_path:find("preview_p77_320px_%d+%.jpg"))
+    end)
+
+    it("defaults to 256px and takes one photo per request", function()
+        local photo, pid = previewPhoto({})
+        local ctx = setup({ photos = { photo } })
+
+        local r = ctx.handler.getPhotoPreviews({ photo_ids = { pid } })
+        ctx.restore()
+
+        assert.is_not_nil(r.file_path:find("_256px_"))
+        assert.has_error(function()
+            ctx.handler.getPhotoPreviews({ photo_ids = { pid, pid } })
+        end, "get_photo_previews processes one photo per request")
+    end)
+end)
+
 describe("HandlerPreview.findDuplicateGroups", function()
     it("returns the RAW capture time with a small preview", function()
         local photo, pid = previewPhoto({ dateTimeOriginal = 1702712871 })

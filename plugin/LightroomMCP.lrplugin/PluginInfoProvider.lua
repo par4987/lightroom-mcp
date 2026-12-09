@@ -237,6 +237,7 @@ local DISPATCH = {
     -- the Develop module — all covered by ACTION_TIMEOUTS_MS.
     get_photo_preview = HandlerPreview.getPhotoPreview,
     get_photo_stats = HandlerPreview.getPhotoStats,
+    get_photo_previews = HandlerPreview.getPhotoPreviews,
     find_duplicate_groups = HandlerPreview.findDuplicateGroups,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_develop_settings = HandlerDevelop.getDevelopSettings,

@@ -432,19 +432,18 @@ end
 
 local STATS_PIXELS = 512
 local DUPLICATE_PIXELS = 64
+local PREVIEWS_DEFAULT_PIXELS = 256
 
--- One photo per request: the server drives the loop so it can enforce a
--- wall-clock deadline between renders (a stuck render must not eat the whole
--- call) and compute the pixels with jpeg-js.
-function PreviewHandler.getPhotoStats(args)
-    args = args or {}
-    local ids = args.photo_ids
+-- One photo per request for both: the server drives the loop so it can
+-- enforce a wall-clock deadline between renders (a stuck render must not eat
+-- the whole call), compute the pixels with jpeg-js, or attach the JPEGs.
+local function renderOne(ids, pixelSize, label)
     if type(ids) ~= "table" or #ids ~= 1 then
-        error("get_photo_stats processes one photo per request")
+        error(label .. " processes one photo per request")
     end
     local preview = PreviewHandler.getPhotoPreview({
         photo_id = ids[1],
-        size = STATS_PIXELS,
+        size = pixelSize,
     })
     return {
         photo_id = preview.photo.id,
@@ -452,6 +451,16 @@ function PreviewHandler.getPhotoStats(args)
         size_usable = preview.size_usable,
         warning = preview.warning,
     }
+end
+
+function PreviewHandler.getPhotoStats(args)
+    args = args or {}
+    return renderOne(args.photo_ids, args.size or STATS_PIXELS, "get_photo_stats")
+end
+
+function PreviewHandler.getPhotoPreviews(args)
+    args = args or {}
+    return renderOne(args.photo_ids, args.size or PREVIEWS_DEFAULT_PIXELS, "get_photo_previews")
 end
 
 -- One photo per request: the server drives the loop so it can enforce a

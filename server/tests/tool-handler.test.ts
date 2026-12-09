@@ -117,6 +117,23 @@ describe('createCallToolHandler photo analysis', () => {
     expect(structured.results[0].stats?.histogram).toHaveLength(64);
   });
 
+  it('attaches batch previews as image blocks', async () => {
+    const file = writeRealJpeg();
+    const handler = makeHandler({
+      call: async (_action, params) => {
+        const id = (params as { photo_ids: number[] }).photo_ids[0];
+        return { id: String(id), result: { photo_id: id, file_path: file, size_usable: true } };
+      },
+    });
+    const result = await handler('get_photo_previews', { photo_ids: [1, 2] });
+    expect(result.isError).toBeUndefined();
+    const images = result.content.filter((block) => block.type === 'image');
+    expect(images).toHaveLength(2);
+    const summary = JSON.parse((result.content[0] as { type: "text"; text: string }).text);
+    expect(summary.previews.map((p: { image_index: number }) => p.image_index)).toEqual([1, 2]);
+    expect(result.structuredContent).toMatchObject({ complete: true, bytes: expect.any(Number) });
+  });
+
   it('groups duplicates and returns structured content', async () => {
     const file = writeRealJpeg();
     const handler = makeHandler({

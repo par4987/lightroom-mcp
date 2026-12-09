@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 75 contra 72 herramientas
+## Inventario: 79 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **75** |
+| Herramientas en nuestro fork | **79** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **46** |
+| Compartidas (mismo nombre) | **50** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **26** |
+| Solo en upstream | **22** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -126,11 +126,13 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Octavo lote (2026-12-09, 78 herramientas):** `update_spot`, `delete_spot` y `export_photo_metadata`. Validado en vivo: `export_photo_metadata` escribió un JSON real (472 bytes) con keywords y lo verificó por tamaño; `update_spot`/`delete_spot` quedaron cubiertos por specs y `add_spots` demostró en vivo que en 16.0.1 Lightroom **descarta** las entradas de `RetouchInfo` escritas por el plugin (deja `EnableRetouch=true` y cero entradas). Ahora los tres (más `add_spots`/`clear_spots`) fuerzan un recomputo y verifican el estado final: reportan el descarte en vez de un éxito falso. `update_spot` expone geometría (x, y, radio, tipo, origen), no opacidad: los grupos finales del string de spot no están etiquetados y adivinarlos podría corromper un spot. Quedan 23 entradas del upstream, casi todas variantes de nombre o del grupo avanzado de máscaras/pincel/lens blur/presets de exportación.
 
+**Noveno lote (2026-12-09, 79 herramientas):** `get_photo_previews`, previews en lote para culling. El plugin renderiza una foto por pedido (reutiliza el pipeline de `get_photo_preview` con tamaño configurable); el servidor arma el lote con deadline de 60 s, adjunta hasta 6 imágenes / 8 MiB, indexa cada foto (`image_index`) y aísla los errores. Validado en vivo: dos fotos devolvieron dos bloques de imagen (68 012 bytes) con índices 1 y 2.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **496 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **507 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.
