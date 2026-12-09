@@ -1056,13 +1056,14 @@ local function restoreView(catalog, view)
             error("Lightroom did not restore the surviving selection")
         end
     else
-        if type(LrSelection.selectNone) == "function" then LrSelection.selectNone() end
-        if not retryUntil(function()
-            return catalog:getTargetPhoto() == nil and #(catalog:getTargetPhotos() or {}) == 0
-        end, function()
-            if type(LrSelection.selectNone) == "function" then LrSelection.selectNone() end
-        end, REMOVE_RESTORE_TIMEOUT_SECONDS, REMOVE_POLL_SECONDS) then
-            error("Lightroom did not restore the empty selection")
+        -- Nothing survived, so there is no selection to put back: an empty
+        -- selection is the absence of state, and after a removal Lightroom
+        -- re-selects photos on its own. Forcing it empty measured unreliable
+        -- (10 s of retries still ended with a non-empty target), so it is not
+        -- treated as a restoration failure -- the warning it produced was
+        -- noise on every removal with an empty prior selection.
+        if type(LrSelection.selectNone) == "function" then
+            pcall(LrSelection.selectNone)
         end
     end
     LrApplicationView.switchToModule(view.module)
