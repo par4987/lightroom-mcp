@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 81 contra 72 herramientas
+## Inventario: 82 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **81** |
+| Herramientas en nuestro fork | **82** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **52** |
+| Compartidas (mismo nombre) | **53** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **20** |
+| Solo en upstream | **19** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -134,11 +134,18 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Lens Blur (2026-12-09):** el port se implementó y se revirtió. `LrDevelopController.getValue('LensBlurActive')` responde, pero `setValue('LensBlurActive', true)` no tuvo efecto en esta instalación de LrC 16.0.1 (los controles siguen `unavailable` y nada quedó guardado en `LensBlur`). El upstream maneja la misma API, así que probablemente depende del panel abierto o de la GPU; no se deja una herramienta que no funciona.
 
+**Undécimo lote (2026-12-09, 82 herramientas):** con una muestra real dibujada a mano por el usuario se destrabaron los formatos estructurados:
+
+- **RetouchAreas**: Lightroom 16.x guarda los borrados modernos (incluye Generative Remove) en `RetouchAreas`, no en `RetouchInfo`. Nuestro `get_spots` reportaba 0 spots para una foto que visiblemente tenía uno: ahora lee ambas fuentes con índices combinados, y `clear_spots` limpia las dos. `delete_spot` sobre un area y `update_spot` de su `Opacity` funcionan y se validaron en vivo (el area se borró de una copia virtual).
+- **Máscara de pincel**: es un `Mask/Aggregate` con hijos `Mask/Paint` (`Dabs` = `"d x y"`, más `Radius`, `Flow`, `CenterWeight`). Nuevo `add_brush_strokes`, que agrega dabs a un pincel existente vía el guard: validado en vivo (69 → 71 dabs). Crear un pincel desde cero exigiría inventar el wrapper agregado y sus digests, así que no se hace. `findMaskComponent` ahora busca dentro de agregados anidados.
+
+Con esto quedan **19 entradas del upstream**, casi todas variantes de nombre de herramientas nuestras o `combine_mask`/`set_mask_curves`/`edit_mask_point_colors`/`list_export_presets`.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **517 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **524 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

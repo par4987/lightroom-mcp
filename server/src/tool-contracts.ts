@@ -321,6 +321,7 @@ const MUTATING_TOOLS = [
   "export_photo_metadata",
   "update_gradient_mask",
   "create_mask_batch",
+  "add_brush_strokes",
 ] as const;
 
 /**
@@ -1143,7 +1144,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "get_spots",
     luaHandler: "HandlerSpots.getSpots",
     description:
-      "List the spot removal (heal/clone) spots of a photo: normalized center, type, source, radius, plus the raw RetouchInfo entries.",
+      "List every spot removal of a photo, indexed 1-based in the order update_spot/delete_spot address them: classic heal/clone spots (normalized center, type, source, radius) followed by modern RetouchAreas entries (Generative Remove: opacity, method, spot_type, fill_method and per-mask dab counts). The summary carries retouch_info_count and retouch_areas_count.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1189,7 +1190,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
   {
     name: "clear_spots",
     luaHandler: "HandlerSpots.clearSpots",
-    description: "Remove ALL spot removal spots from a photo (verified by reading back).",
+    description: "Remove ALL spot removals from a photo -- classic RetouchInfo spots and modern RetouchAreas entries (Generative Remove) -- verified by reading both stores back.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1203,7 +1204,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "update_spot",
     luaHandler: "HandlerSpots.updateSpot",
     description:
-      "Rewrite the geometry of one spot (from get_spots, 1-based index): x, y, radius, type ('heal'/'clone'), source_x, source_y. The opaque tail groups are preserved verbatim, so opacity is NOT exposed: Lightroom's flat spot string does not label them and guessing could corrupt the spot. Reads back and reports which fields Lightroom did not keep.",
+      "Rewrite one spot by its 1-based get_spots index. A classic heal/clone spot accepts x, y, radius, type ('heal'/'clone'), source_x, source_y; its opaque tail groups are preserved verbatim. A Generative Remove area accepts only opacity (0-1). Reads back and reports which fields Lightroom did not keep.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1221,6 +1222,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
             type: { type: "string", enum: ["heal", "clone"] },
             source_x: { type: "number", minimum: 0, maximum: 1 },
             source_y: { type: "number", minimum: 0, maximum: 1 },
+            opacity: {
+              type: "number",
+              minimum: 0,
+              maximum: 1,
+              description: "Generative Remove area: the only field an area accepts",
+            },
           },
           description: "Fields to change (at least one)",
         },
@@ -1498,6 +1505,37 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       anyOf: [{ required: ["mask_id"] }, { required: ["remove_all"] }],
       // A specific mask and remove_all are alternatives.
       not: { required: ["mask_id", "remove_all"] },
+    },
+  },
+  {
+    name: "add_brush_strokes",
+    luaHandler: "HandlerLocalAdjustments.addBrushStrokes",
+    description:
+      "Append brush dabs to an EXISTING brush mask (a Mask/Paint id, e.g. from get_photo_metadata sections=['masks']): each dab is { x, y } in 0..1. Optionally sets the stroke radius. Goes through the guarded mask writer and verifies the dab count; creating a brush from nothing is not supported.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_id: { type: "string", minLength: 1, description: "Mask/Paint mask id" },
+        dabs: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2000,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              x: { type: "number", minimum: 0, maximum: 1 },
+              y: { type: "number", minimum: 0, maximum: 1 },
+            },
+            required: ["x", "y"],
+          },
+          description: "Points to paint, in order",
+        },
+        radius: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "Brush radius for the whole stroke set" },
+      },
+      required: ["photo_id", "mask_id", "dabs"],
     },
   },
   {

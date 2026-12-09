@@ -813,6 +813,73 @@ describe("HandlerLocalAdjustments.updateGradientMask", function()
     end)
 end)
 
+describe("HandlerLocalAdjustments.addBrushStrokes", function()
+    local function brushPhoto()
+        local correction = {
+            What = "Correction", CorrectionID = "c1", CorrectionActive = true,
+            CorrectionAmount = 1, LocalExposure2012 = 0.5,
+            CorrectionMasks = {
+                {
+                    What = "Mask/Aggregate", MaskID = "agg-1",
+                    Masks = {
+                        {
+                            What = "Mask/Paint", MaskID = "brush-1",
+                            Dabs = { "d 0.100000 0.200000" }, Radius = 0.05,
+                            Flow = 1, CenterWeight = 0,
+                        },
+                    },
+                },
+            },
+        }
+        return makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { correction } },
+        })
+    end
+
+    local function brushOf(photo)
+        return photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].Masks[1]
+    end
+
+    it("appends the dabs inside the aggregate and verifies the count", function()
+        local photo = brushPhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.addBrushStrokes({
+            photo_id = "1", mask_id = "brush-1",
+            dabs = { { x = 0.3, y = 0.4 }, { x = 0.31, y = 0.41 } },
+            radius = 0.07,
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.dabs_before)
+        assert.are.equal(3, r.dabs_after)
+        local brush = brushOf(photo)
+        assert.are.equal("d 0.300000 0.400000", brush.Dabs[2])
+        assert.are.equal(0.07, brush.Radius)
+    end)
+
+    it("refuses a non-brush mask and bad points", function()
+        local existing = sampleCorrection()
+        existing.CorrectionMasks[1].MaskID = "grad-1"
+        local photo = makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { existing } },
+        })
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            Handler.addBrushStrokes({ photo_id = "1", mask_id = "grad-1", dabs = { { x = 0.1, y = 0.1 } } })
+        end)
+        assert.has_error(function()
+            Handler.addBrushStrokes({ photo_id = "1", mask_id = "brush-1", dabs = { { x = 1.5, y = 0.1 } } })
+        end, "dabs[1] must be { x, y } with both numbers between 0 and 1")
+        assert.has_error(function()
+            Handler.addBrushStrokes({ photo_id = "1", mask_id = "brush-1", dabs = {} })
+        end, "dabs must contain between 1 and 2000 points")
+    end)
+end)
+
 describe("HandlerLocalAdjustments.createMaskBatch", function()
     it("adds the same mask to several photos", function()
         local p1 = makePhoto({ id = "1", path = "/a.jpg" })

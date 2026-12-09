@@ -357,6 +357,10 @@
     {
       "name": "create_mask_batch",
       "description": "Add the same local mask to several photos."
+    },
+    {
+      "name": "add_brush_strokes",
+      "description": "Append dabs to an existing brush mask."
     }
   ],
   "user_config": {

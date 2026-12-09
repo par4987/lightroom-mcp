@@ -1,6 +1,6 @@
 # Lightroom MCP AI (`@pired/lightroom-mcp`)
 
-Published on npm as `@pired/lightroom-mcp` (bin: `pired-lightroom-mcp`). MCP server bridging Claude / DeepSeek / any MCP client to Adobe Lightroom Classic, with hybrid AI Denoise, spot removal, local + AI + range masks, tone curves, Auto commands, scoped resets, process version, snapshots, JPEG previews (inline images), selection & navigation, batch IPTC and catalog inventory. Fork of Automaat/lightroom-mcp (81 tools).
+Published on npm as `@pired/lightroom-mcp` (bin: `pired-lightroom-mcp`). MCP server bridging Claude / DeepSeek / any MCP client to Adobe Lightroom Classic, with hybrid AI Denoise, spot removal, local + AI + range masks, tone curves, Auto commands, scoped resets, process version, snapshots, JPEG previews (inline images), selection & navigation, batch IPTC and catalog inventory. Fork of Automaat/lightroom-mcp (82 tools).
 
 ## Layout
 

@@ -208,6 +208,114 @@ local function photoWithSpots()
     })
 end
 
+-- A Generative Remove area: the opaque shape Lightroom 16.x stores in
+-- RetouchAreas (digests included, since they are what identifies an area).
+local function generativeArea(digest)
+    return {
+        Method = "poisson",
+        SpotType = "heal_patchmatch",
+        fill_method = "firefly",
+        Opacity = 1,
+        pm_input_digest = digest,
+        Masks = {
+            { What = "Mask/Paint", MaskID = "m-" .. digest, Dabs = { "d 0.1 0.2", "d 0.3 0.4" }, Radius = 0.03, Flow = 1, CenterWeight = 1 },
+        },
+    }
+end
+
+describe("HandlerSpots with RetouchAreas", function()
+    local function areaPhoto(areas)
+        return makePhoto({
+            id = "914",
+            developSettings = { RetouchAreas = areas },
+        })
+    end
+
+    it("get_spots lists both stores with combined 1-based indices", function()
+        -- Measured live: a photo with a Generative Remove area reported 0 spots.
+        local photo = makePhoto({
+            id = "914",
+            developSettings = {
+                RetouchInfo = {
+                    "( 0.250000, 0.500000 ), ( heal ), ( 0.100000, 0.500000 ), ( 0.050000 ), ( 1 ), ( 1 ), ( 0 )",
+                },
+                RetouchAreas = { generativeArea("A"), generativeArea("B") },
+            },
+        })
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.getSpots({ photo_id = "914" })
+
+        assert.are.equal(3, r.count)
+        assert.are.equal(1, r.retouch_info_count)
+        assert.are.equal(2, r.retouch_areas_count)
+        assert.are.equal(1, r.spots[1].index)
+        assert.are.equal("retouch_areas", r.spots[2].source)
+        assert.are.equal("B", r.spots[3].key)
+        assert.are.equal(2, r.spots[2].masks[1].dabs)
+    end)
+
+    it("delete_spot removes the area and keeps the rest intact", function()
+        local photo = areaPhoto({ generativeArea("A"), generativeArea("B"), generativeArea("C") })
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.deleteSpot({ photo_id = "914", index = 2, confirm = true })
+
+        assert.is_true(r.success)
+        assert.are.equal("retouch_areas", r.source)
+        assert.are.equal(2, r.remaining)
+        local stored = photo.getDevelopSettings().RetouchAreas
+        assert.are.equal(2, #stored)
+        assert.are.equal("A", stored[1].pm_input_digest)
+        assert.are.equal("C", stored[2].pm_input_digest)
+    end)
+
+    it("delete_spot fails honestly when Lightroom keeps the area", function()
+        local photo = areaPhoto({ generativeArea("A") })
+        photo.applyDevelopSettings = function() end
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.deleteSpot({ photo_id = "914", index = 1, confirm = true })
+
+        assert.is_false(r.success)
+        assert.is_not_nil(r.message:find("did not delete", 1, true))
+    end)
+
+    it("update_spot only accepts opacity on an area", function()
+        local photo = areaPhoto({ generativeArea("A") })
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.updateSpot({ photo_id = "914", index = 1, params = { opacity = 0.5 } })
+        assert.is_true(r.success)
+        assert.are.equal(0.5, photo.getDevelopSettings().RetouchAreas[1].Opacity)
+
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 1, params = { x = 0.2 } })
+        end, "a Generative Remove area only accepts params.opacity")
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 1, params = { opacity = 2 } })
+        end, "params.opacity must be a number between 0 and 1")
+    end)
+
+    it("clear_spots clears both stores", function()
+        local photo = makePhoto({
+            id = "914",
+            developSettings = {
+                RetouchInfo = { "( 0.1, 0.2 ), ( heal ), ( 0.3, 0.4 ), ( 0.05 ), ( 1 ), ( 1 ), ( 0 )" },
+                RetouchAreas = { generativeArea("A") },
+            },
+        })
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.clearSpots({ photo_id = "914" })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.before_count)
+        assert.are.equal(0, r.after_count)
+        assert.are.equal(0, #photo.getDevelopSettings().RetouchAreas)
+    end)
+end)
+
 describe("HandlerSpots.updateSpot", function()
     it("rewrites geometry, verifies it and leaves the other spots alone", function()
         local photo = photoWithSpots()

@@ -284,6 +284,7 @@ local DISPATCH = {
     -- Gradient geometry updates and batch mask creation.
     update_gradient_mask = HandlerLocalAdjustments.updateGradientMask,
     create_mask_batch = HandlerLocalAdjustments.createMaskBatch,
+    add_brush_strokes = HandlerLocalAdjustments.addBrushStrokes,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

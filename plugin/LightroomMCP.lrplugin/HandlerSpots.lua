@@ -161,6 +161,58 @@ local function readRetouchInfo(photo)
     return retouchEntriesToTable(settings.RetouchInfo)
 end
 
+-- Modern Lightroom also stores removals (including Generative Remove) in
+-- RetouchAreas: one table per area with its own Masks, Opacity, Method,
+-- SpotType and a pile of pm_* bookkeeping. RetouchInfo alone reported zero
+-- spots for a photo that visibly had one, so both are read and the combined
+-- list is what the index-based tools address.
+local function readRetouchAreas(photo)
+    local settings = photo:getDevelopSettings()
+    local areas = settings.RetouchAreas
+    if type(areas) ~= "table" then return {} end
+    local out = {}
+    for index, area in ipairs(areas) do out[index] = area end
+    return out
+end
+
+-- RetouchInfo entries first, then RetouchAreas: the order get_spots shows and
+-- every index-based tool uses.
+local function readAllSpots(photo)
+    local entries = readRetouchInfo(photo)
+    local areas = readRetouchAreas(photo)
+    return entries, areas, #entries + #areas
+end
+
+-- A stable identity for one RetouchAreas entry: the digest Lightroom keeps
+-- for the area's input. Two entries with the same digest are the same area.
+local function areaKey(area)
+    if type(area) ~= "table" then return tostring(area) end
+    return tostring(area.pm_input_digest or area.pm_local_input_digest
+        or area.pm_patch or area.IngestId or area.IngestInfo or tostring(area))
+end
+
+local function summarizeArea(area)
+    if type(area) ~= "table" then return { raw = tostring(area), unparsed = true } end
+    local masks = {}
+    for _, mask in ipairs(area.Masks or {}) do
+        masks[#masks + 1] = {
+            what = mask.What,
+            mask_id = mask.MaskID,
+            dabs = type(mask.Dabs) == "table" and #mask.Dabs or 0,
+            radius = mask.Radius,
+        }
+    end
+    return {
+        source = "retouch_areas",
+        opacity = area.Opacity,
+        method = area.Method,
+        spot_type = area.SpotType,
+        fill_method = area.fill_method,
+        masks = masks,
+        key = areaKey(area),
+    }
+end
+
 local function applyRetouchInfo(photo, entries, historyName)
     photo:applyDevelopSettings({
         EnableRetouch = (#entries > 0),
@@ -212,6 +264,7 @@ function SpotsHandler.getSpots(args)
     local photo = resolveOnePhoto(catalog, args.photo_id)
 
     local entries, others = readRetouchInfo(photo)
+    local areas = readRetouchAreas(photo)
     local spots = {}
     for _, entry in ipairs(entries) do
         local parsed = SpotsHandler.parseSpotString(entry)
@@ -222,14 +275,21 @@ function SpotsHandler.getSpots(args)
             table.insert(spots, { raw = entry, unparsed = true })
         end
     end
+    for _, area in ipairs(areas) do
+        table.insert(spots, summarizeArea(area))
+    end
+    for index, spot in ipairs(spots) do spot.index = index end
 
-    Log.info(string.format("get_spots: %d spots on photo %s", #spots, tostring(args.photo_id)))
+    Log.info(string.format("get_spots: %d spots (%d classic, %d areas) on photo %s",
+        #spots, #entries, #areas, tostring(args.photo_id)))
 
     return {
         success = true,
         photo_id = photo.localIdentifier,
         count = #spots,
         spots = spots,
+        retouch_info_count = #entries,
+        retouch_areas_count = #areas,
         additional_raw_entries = others,
     }
 end
@@ -314,27 +374,36 @@ function SpotsHandler.clearSpots(args)
     local photo = resolveOnePhoto(catalog, args.photo_id)
 
     local entries, _ = readRetouchInfo(photo)
-    local beforeCount = #entries
+    local areas = readRetouchAreas(photo)
+    local beforeCount = #entries + #areas
 
+    -- Both stores: RetouchInfo holds the classic spots, RetouchAreas the
+    -- modern ones (Generative Remove included). Clearing only the first left
+    -- the rest behind while reporting success.
     catalog:withWriteAccessDo("Clear Spot Removal", function()
         applyRetouchInfo(photo, {}, "MCP Clear Spots")
+        if #areas > 0 then
+            photo:applyDevelopSettings({ RetouchAreas = {} }, "MCP Clear Spot Areas")
+        end
     end)
 
     forceRecompute(photo)
     local afterEntries, _ = readRetouchInfo(photo)
-    local cleared = #afterEntries == 0
+    local afterAreas = readRetouchAreas(photo)
+    local afterCount = #afterEntries + #afterAreas
+    local cleared = afterCount == 0
 
     Log.info(string.format("clear_spots: %d before, %d after on photo %s",
-        beforeCount, #afterEntries, tostring(args.photo_id)))
+        beforeCount, afterCount, tostring(args.photo_id)))
 
     return {
         success = cleared,
         photo_id = photo.localIdentifier,
         before_count = beforeCount,
-        after_count = #afterEntries,
+        after_count = afterCount,
         message = cleared
             and string.format("Removed all %d spot(s).", beforeCount)
-            or string.format("Clear was not verified (%d spots still present); this Lightroom version may require removing them from the Develop panel.", #afterEntries),
+            or string.format("Clear was not verified (%d spots still present); this Lightroom version may require removing them from the Develop panel.", afterCount),
     }
 end
 
@@ -375,6 +444,54 @@ function SpotsHandler.updateSpot(args)
     if type(params) ~= "table" then
         error("params is required (e.g. { x = 0.5, radius = 0.1 })")
     end
+    if next(params) == nil then error("params must set at least one field") end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local entries = readRetouchInfo(photo)
+    local areas = readRetouchAreas(photo)
+    local total = #entries + #areas
+    if index > total then
+        error(string.format("index out of range: the photo has %d spot(s)", total))
+    end
+
+    -- A RetouchAreas entry (Generative Remove and friends) is an opaque table
+    -- whose internal digests Lightroom validates: only the plain Opacity field
+    -- can be rewritten safely, and the whole entry is sent back unchanged
+    -- apart from it.
+    if index > #entries then
+        local areaIndex = index - #entries
+        for key in pairs(args.params) do
+            if key ~= "opacity" then error("a Generative Remove area only accepts params.opacity") end
+        end
+        local opacity = args.params.opacity
+        if type(opacity) ~= "number" or opacity < 0 or opacity > 1 then
+            error("params.opacity must be a number between 0 and 1")
+        end
+
+        areas[areaIndex].Opacity = opacity
+        catalog:withWriteAccessDo("Update Spot Opacity", function()
+            photo:applyDevelopSettings({ RetouchAreas = areas }, "MCP Update Spot Opacity")
+        end)
+        forceRecompute(photo)
+        local afterAreas = readRetouchAreas(photo)
+        local afterArea = afterAreas[areaIndex]
+        local kept = afterArea ~= nil and afterArea.Opacity == opacity
+        Log.info(string.format("updateSpot(%d) area opacity=%.3f kept=%s", index, opacity, tostring(kept)))
+        return {
+            success = kept,
+            photo_id = photo.localIdentifier,
+            index = index,
+            source = "retouch_areas",
+            changed = { "opacity" },
+            spot = summarizeArea(afterArea),
+            warning = kept and nil
+                or "Lightroom did not keep the opacity change; the area is unchanged.",
+        }
+    end
+
+    -- Classic spot: only the geometry fields, whose opaque tail is kept.
     local names = {}
     for key in pairs(params) do
         if not UPDATABLE_SPOT_FIELDS[key] then
@@ -383,18 +500,10 @@ function SpotsHandler.updateSpot(args)
         end
         names[#names + 1] = key
     end
-    if #names == 0 then error("params must set at least one field") end
     if params.type ~= nil and params.type ~= "heal" and params.type ~= "clone" then
         error("params.type must be 'heal' or 'clone'")
     end
 
-    local catalog = LrApplication.activeCatalog()
-    local photo = resolveOnePhoto(catalog, args.photo_id)
-
-    local entries = readRetouchInfo(photo)
-    if index > #entries then
-        error(string.format("index out of range: the photo has %d spot(s)", #entries))
-    end
     local parsed = SpotsHandler.parseSpotString(entries[index])
     if not parsed then
         error("spot " .. index .. " is not in the classic flat format; it cannot be edited by index")
@@ -446,10 +555,54 @@ function SpotsHandler.deleteSpot(args)
     local photo = resolveOnePhoto(catalog, args.photo_id)
 
     local entries = readRetouchInfo(photo)
-    local beforeCount = #entries
+    local areas = readRetouchAreas(photo)
+    local beforeCount = #entries + #areas
     if index > beforeCount then
         error(string.format("index out of range: the photo has %d spot(s)", beforeCount))
     end
+
+    -- A RetouchAreas entry (Generative Remove): drop it from the array and
+    -- send the rest back. The remaining entries are compared by their stable
+    -- key after the write, so a silently reshuffled or corrupted list fails
+    -- instead of reporting success.
+    if index > #entries then
+        local areaIndex = index - #entries
+        local expected = {}
+        local remaining = {}
+        for i, area in ipairs(areas) do
+            if i ~= areaIndex then
+                remaining[#remaining + 1] = area
+                expected[#expected + 1] = areaKey(area)
+            end
+        end
+        catalog:withWriteAccessDo("Delete Spot Area", function()
+            photo:applyDevelopSettings({ RetouchAreas = remaining }, "MCP Delete Spot Area")
+        end)
+        forceRecompute(photo)
+        local afterAreas = readRetouchAreas(photo)
+        local actual = {}
+        for _, area in ipairs(afterAreas) do actual[#actual + 1] = areaKey(area) end
+        local kept = #afterAreas == #remaining
+        if kept then
+            for i, key in ipairs(expected) do
+                if actual[i] ~= key then kept = false end
+            end
+        end
+        Log.info(string.format("deleteSpot(%d) area: %d -> %d kept=%s",
+            index, #areas, #afterAreas, tostring(kept)))
+        return {
+            success = kept,
+            photo_id = photo.localIdentifier,
+            deleted_index = index,
+            source = "retouch_areas",
+            remaining = #entries + #afterAreas,
+            message = kept
+                and string.format("Deleted the Generative Remove area; %d spot(s) remain (later indices shifted).",
+                    #entries + #afterAreas)
+                or "Lightroom did not delete the area; the photo still has all of them.",
+        }
+    end
+
     table.remove(entries, index)
 
     catalog:withWriteAccessDo("Delete Spot", function()

@@ -669,12 +669,22 @@ end
 
 local function findMaskComponent(corrections, maskId)
     local wanted = tostring(maskId)
+    local function find(mask)
+        if type(mask) ~= "table" then return nil end
+        if tostring(mask.MaskID) == wanted then return mask end
+        -- A brush lives inside an aggregate, so the search goes one level
+        -- (more for nested aggregates) rather than only over the top entries.
+        for _, child in ipairs(mask.Masks or {}) do
+            local found = find(child)
+            if found then return found end
+        end
+        return nil
+    end
     for _, correction in ipairs(corrections or {}) do
         if type(correction) == "table" and type(correction.CorrectionMasks) == "table" then
             for _, mask in ipairs(correction.CorrectionMasks) do
-                if type(mask) == "table" and tostring(mask.MaskID) == wanted then
-                    return correction, mask
-                end
+                local found = find(mask)
+                if found then return correction, found end
             end
         end
     end
@@ -836,6 +846,88 @@ function LocalAdjustmentsHandler.createMaskBatch(args)
         complete = #remaining == 0,
         remaining_ids = remaining,
     }
+end
+
+local MAX_BRUSH_DABS = 2000
+
+-- Adds dabs to an EXISTING brush mask (Mask/Paint inside an aggregate), the
+-- structure Lightroom 16.x stores: each dab is the string "d x y" with
+-- normalized coordinates, and the mask keeps a single Radius/Flow for the
+-- whole stroke set. Creating a brush from nothing would mean inventing the
+-- aggregate wrapper and its digests, so this only extends one the user (or
+-- Lightroom) already drew.
+function LocalAdjustmentsHandler.addBrushStrokes(args)
+    args = args or {}
+    if args.photo_id == nil or args.photo_id == "" then
+        error("photo_id is required")
+    end
+    if args.mask_id == nil or args.mask_id == "" then
+        error("mask_id is required (a Mask/Paint id from list_masks fields='full')")
+    end
+    local points = args.dabs
+    if type(points) ~= "table" or #points == 0 or #points > MAX_BRUSH_DABS then
+        error("dabs must contain between 1 and " .. MAX_BRUSH_DABS .. " points")
+    end
+    local formatted = {}
+    for i, point in ipairs(points) do
+        if type(point) ~= "table"
+            or type(point.x) ~= "number" or type(point.y) ~= "number"
+            or point.x ~= point.x or point.y ~= point.y
+            or point.x < 0 or point.x > 1 or point.y < 0 or point.y > 1 then
+            error("dabs[" .. i .. "] must be { x, y } with both numbers between 0 and 1")
+        end
+        formatted[#formatted + 1] = string.format("d %.6f %.6f", point.x, point.y)
+    end
+    if args.radius ~= nil and (type(args.radius) ~= "number"
+        or args.radius <= 0 or args.radius > 1) then
+        error("radius must be a number greater than 0 and at most 1")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local _, mask = findMaskComponent(readCorrections(photo), args.mask_id)
+    if not mask then
+        error("No mask with id " .. tostring(args.mask_id) .. " on this photo (check list_masks)")
+    end
+    if mask.What ~= "Mask/Paint" then
+        error("Mask " .. tostring(args.mask_id) .. " is " .. tostring(mask.What)
+            .. ", not a brush (Mask/Paint)")
+    end
+    local before = type(mask.Dabs) == "table" and #mask.Dabs or 0
+
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = "MCP Add Brush Strokes",
+        build = function(previous)
+            local _, target = findMaskComponent(previous, args.mask_id)
+            if not target then
+                error("brush " .. tostring(args.mask_id) .. " disappeared before the write")
+            end
+            target.Dabs = target.Dabs or {}
+            for _, dab in ipairs(formatted) do target.Dabs[#target.Dabs + 1] = dab end
+            if args.radius ~= nil then target.Radius = args.radius end
+            return previous
+        end,
+    })
+
+    local _, after = findMaskComponent(readCorrections(photo), args.mask_id)
+    local afterCount = after and type(after.Dabs) == "table" and #after.Dabs or 0
+    local kept = afterCount == before + #formatted
+    Log.info(string.format("addBrushStrokes(%s): %d -> %d dab(s)",
+        tostring(args.mask_id), before, afterCount))
+    local result = {
+        success = kept,
+        photo_id = photo.localIdentifier,
+        mask_id = tostring(args.mask_id),
+        dabs_before = before,
+        dabs_after = afterCount,
+        added = #formatted,
+    }
+    -- Not `kept and nil or "..."`: in Lua that always yields the string.
+    if not kept then
+        result.warning = "Lightroom did not keep every new dab; the mask was rolled back."
+    end
+    return result
 end
 
 return LocalAdjustmentsHandler
