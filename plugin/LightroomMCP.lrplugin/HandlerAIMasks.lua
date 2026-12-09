@@ -4,6 +4,7 @@ local LrApplicationView = import 'LrApplicationView'
 local LrDevelopController = import 'LrDevelopController'
 local LrPathUtils = import 'LrPathUtils'
 local LrFileUtils = import 'LrFileUtils'
+local LrUUID = import 'LrUUID'
 
 local PhotoLookup = require 'PhotoLookup'
 local MaskSummary = require 'MaskSummary'
@@ -1140,6 +1141,136 @@ function AIMaskHandler.removeMask(args)
             .. "updated MaskGroupBasedCorrections. The photo still has its masks."
     end
     return result
+end
+
+-- =====================================================================
+-- delete_masks / invert_mask -- batch removal and inversion
+-- =====================================================================
+--
+-- Both edit the stored mask table through GuardedMaskWrite, which validates
+-- what Lightroom keeps and rolls the photo back if it does not match what was
+-- written. Neither drives the Develop UI.
+
+local function findMaskComponent(corrections, maskId)
+    local wanted = tostring(maskId)
+    for _, correction in ipairs(corrections or {}) do
+        if type(correction) == "table" and type(correction.CorrectionMasks) == "table" then
+            for _, mask in ipairs(correction.CorrectionMasks) do
+                if type(mask) == "table" and tostring(mask.MaskID) == wanted then
+                    return correction, mask
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+function AIMaskHandler.deleteMasks(args)
+    if args.photo_id == nil or args.photo_id == "" then
+        error("photo_id is required")
+    end
+    local ids = args.mask_ids
+    if type(ids) ~= "table" or #ids == 0 then
+        error("mask_ids must be a non-empty array (from list_masks)")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveSinglePhoto(catalog, args.photo_id)
+    if not photo then
+        error("No photo matched photo_id")
+    end
+
+    local before = Corrections.read(photo)
+    local beforeCount = Corrections.countMasks(before)
+    local remaining, removed = before, 0
+    for _, id in ipairs(ids) do
+        local next, count = Corrections.withoutMask(remaining, id)
+        remaining = next
+        removed = removed + count
+    end
+
+    if removed == 0 then
+        return {
+            success = false,
+            removed = 0,
+            masks_before = beforeCount,
+            masks_after = beforeCount,
+            message = "None of the given mask ids are on this photo. Run list_masks to see the stored ids.",
+        }
+    end
+
+    Corrections.write(catalog, photo, remaining, "MCP Delete Masks")
+    local afterCount = Corrections.countMasks(Corrections.read(photo))
+    local verified = afterCount == beforeCount - removed
+
+    Log.info(string.format("deleteMasks: %d -> %d mask(s), requested %d id(s)",
+        beforeCount, afterCount, #ids))
+
+    return {
+        success = verified,
+        removed = removed,
+        requested = #ids,
+        masks_before = beforeCount,
+        masks_after = afterCount,
+        verified = verified,
+        message = string.format("Deleted %d mask(s) (%d -> %d)", removed, beforeCount, afterCount),
+    }
+end
+
+function AIMaskHandler.invertMask(args)
+    if args.photo_id == nil or args.photo_id == "" then
+        error("photo_id is required")
+    end
+    if args.mask_id == nil or args.mask_id == "" then
+        error("mask_id is required (from list_masks)")
+    end
+    local mode = args.mode or "in_place"
+    if mode ~= "in_place" and mode ~= "copy" then
+        error("mode must be 'in_place' or 'copy'")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveSinglePhoto(catalog, args.photo_id)
+    if not photo then
+        error("No photo matched photo_id")
+    end
+
+    local present = findMaskComponent(Corrections.read(photo), args.mask_id)
+    if not present then
+        error("No mask with id " .. tostring(args.mask_id) .. " on this photo (check list_masks)")
+    end
+
+    local copyId
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = "MCP Invert Mask",
+        build = function(previous)
+            local correction, mask = findMaskComponent(previous, args.mask_id)
+            if not mask then
+                error("mask " .. tostring(args.mask_id) .. " disappeared before the write")
+            end
+            local inverted = not (mask.MaskInverted == true)
+            if mode == "in_place" then
+                mask.MaskInverted = inverted
+            else
+                local copy = GuardedMaskWrite.deepClone(mask)
+                copy.MaskID = LrUUID.generateUUID()
+                copy.MaskSyncID = nil
+                copy.MaskInverted = inverted
+                table.insert(correction.CorrectionMasks, copy)
+                copyId = copy.MaskID
+            end
+            return previous
+        end,
+    })
+
+    Log.info(string.format("invertMask(%s, mode=%s)", tostring(args.mask_id), mode))
+    return {
+        success = true,
+        mode = mode,
+        source_mask_id = tostring(args.mask_id),
+        mask_id = mode == "copy" and tostring(copyId) or tostring(args.mask_id),
+        note = "Develop writes can regenerate mask ids; use the returned id and re-check with list_masks.",
+    }
 end
 
 return AIMaskHandler

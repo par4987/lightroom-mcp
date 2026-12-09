@@ -298,6 +298,8 @@ const MUTATING_TOOLS = [
   "delete_collection",
   "rename_keyword",
   "remove_keyword_subtree",
+  "delete_masks",
+  "invert_mask",
 ] as const;
 
 /**
@@ -1409,6 +1411,43 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       anyOf: [{ required: ["mask_id"] }, { required: ["remove_all"] }],
       // A specific mask and remove_all are alternatives.
       not: { required: ["mask_id", "remove_all"] },
+    },
+  },
+  {
+    name: "delete_masks",
+    luaHandler: "HandlerAIMasks.deleteMasks",
+    description:
+      "Delete several masks from one photo by id (from list_masks) in a single guarded write. A correction left without masks is dropped. Reports how many were removed and verifies the remaining mask count; ids that match nothing are not counted.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_ids: {
+          type: "array",
+          items: { oneOf: [{ type: "string", minLength: 1 }, { type: "number" }] },
+          minItems: 1,
+          maxItems: 100,
+          description: "Mask ids to delete",
+        },
+      },
+      required: ["photo_id", "mask_ids"],
+    },
+  },
+  {
+    name: "invert_mask",
+    luaHandler: "HandlerAIMasks.invertMask",
+    description:
+      "Invert a mask by id (from list_masks): mode='in_place' (default) flips it; mode='copy' keeps the source and adds an inverted duplicate with the same sliders. Goes through the guarded mask writer: if Lightroom does not keep the change the photo is rolled back and the error says so. Returns source_mask_id and mask_id -- use the returned id, since Develop writes can regenerate ids.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_id: { type: "string", minLength: 1, description: "ID of the mask to invert, from list_masks" },
+        mode: { type: "string", enum: ["in_place", "copy"], description: "'in_place' flips the mask; 'copy' adds an inverted duplicate (default in_place)" },
+      },
+      required: ["photo_id", "mask_id"],
     },
   },
   {

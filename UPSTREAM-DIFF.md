@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 73 contra 72 herramientas
+## Inventario: 75 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **73** |
+| Herramientas en nuestro fork | **75** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **44** |
+| Compartidas (mismo nombre) | **46** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **28** |
+| Solo en upstream | **26** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -122,11 +122,13 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Sexto lote (2026-12-09, 73 herramientas):** `remove_from_collection`, `delete_collection`, `get_folder_photos`, `rename_keyword` y `remove_keyword_subtree`. Validado en vivo: `get_folder_photos` (137 fotos de una carpeta), alta/remoción/borrado de una colección de prueba, renombrado de keyword sin cambio de nombre, y `remove_keyword_subtree` quitando un keyword existente de una copia virtual (el original quedó intacto). Tres falsos negativos de verificación corregidos al medirlos: dentro del write gate Lightroom sirve la pertenencia previa (colección y keywords), así que la verificación corre después del gate con reintento acotado; y `list_keywords` devolvía entradas sin nombre porque el acceso a keywords cede el turno y estaba en un `pcall` llano (ahora `LrTasks.pcall`, dentro del gate de lectura). Quedan 28 herramientas del upstream sin portar, casi todas variantes de nombre de las nuestras o del grupo de máscaras avanzadas (`combine_mask`, `create_mask_batch`, `edit_mask_point_colors`), spots (`update_spot`, `delete_spot`), lens blur, presets de exportación y `export_photo_metadata`.
 
+**Séptimo lote (2026-12-09, 75 herramientas):** `delete_masks` e `invert_mask`, ambas por la vía de la tabla guardada (no la UI de Revelar) con `GuardedMaskWrite`. `invert_mask` soporta `in_place` y `copy` (duplica el componente con un `MaskID` nuevo y la inversión opuesta). Validado en vivo sobre copia virtual: inversión en el lugar verificada por `list_masks` (`inverted=true`), copia creada con id nuevo, y `delete_masks` borrando ambas (`2 -> 0`, `verified=true`). El upstream las implementa por `LrDevelopController` (requiere Revelar y máscara seleccionada); la escritura directa con guard es más simple y la validación en 16.0.1 confirmó que Lightroom conserva `MaskInverted`.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **488 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **496 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

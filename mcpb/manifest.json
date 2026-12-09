@@ -325,6 +325,14 @@
     {
       "name": "remove_keyword_subtree",
       "description": "Detach a keyword subtree from photos."
+    },
+    {
+      "name": "delete_masks",
+      "description": "Delete several masks from a photo in one guarded write."
+    },
+    {
+      "name": "invert_mask",
+      "description": "Invert a mask in place or as an inverted copy."
     }
   ],
   "user_config": {

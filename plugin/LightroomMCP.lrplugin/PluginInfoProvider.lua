@@ -273,6 +273,9 @@ local DISPATCH = {
     get_folder_photos = HandlerCatalog.getFolderPhotos,
     rename_keyword = HandlerCatalog.renameKeyword,
     remove_keyword_subtree = HandlerCatalog.removeKeywordSubtree,
+    -- Mask batch: removal by list and inversion, through the guarded writer.
+    delete_masks = HandlerAIMasks.deleteMasks,
+    invert_mask = HandlerAIMasks.invertMask,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

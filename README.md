@@ -4,7 +4,7 @@
 
 > Publicado en npm como **`@pired/lightroom-mcp`** — `npm i -g @pired/lightroom-mcp` · `npx -y @pired/lightroom-mcp`.
 > Fork extendido de [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) (MIT).
-> Mantiene **las 18 herramientas originales** y agrega **55 herramientas nuevas** (**73 en total**).
+> Mantiene **las 18 herramientas originales** y agrega **57 herramientas nuevas** (**75 en total**).
 
 ---
 
@@ -53,6 +53,8 @@
 | `remove_from_collection` / `delete_collection` | Quita fotos de una colección (el catálogo y las demás pertenencias no cambian) o borra la colección entera; las fotos quedan en el catálogo. Ambos verifican el resultado. |
 | `get_folder_photos` | Lista las fotos de una carpeta concreta del inventario de `list_folders`, paginado y con subcarpetas opcionales. |
 | `rename_keyword` / `remove_keyword_subtree` | Renombra un keyword conservando su árbol (fotos, padres, hijos, sinónimos), o desengancha un subárbol completo de las fotos indicadas (o de todo el catálogo con `catalog_wide`). |
+| `delete_masks` | Borra varias máscaras de una foto por id en una sola escritura protegida, verificando el conteo restante. |
+| `invert_mask` | Invierte una máscara por id: en el lugar o como copia invertida con los mismos ajustes. Pasa por el guard de máscaras: si Lightroom no conserva el cambio, revierte y lo reporta. |
 | `rotate_photo` | Rotación 90° izquierda/derecha en lote. |
 | `remove_from_catalog` | Quita fotos del catálogo (NO borra archivos) — **exige `confirm: true`**. |
 | `list_folders` / `list_keywords` | Inventario del catálogo: árbol de carpetas con conteos y palabras clave top con sus fotos. |
@@ -174,7 +176,7 @@ El servidor es **MCP estándar sobre stdio** — funciona con cualquier cliente 
 
 ### Filtrar herramientas (`LIGHTROOM_MCP_TOOLS`)
 
-Con 73 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
+Con 75 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
 
 ```json
 "env": { "LIGHTROOM_MCP_TOOLS": "search_photos,get_photo_preview,set_develop_settings,copy_develop_settings" }
@@ -445,7 +447,7 @@ node manual-test.mjs                          # sonda TCP directa (sin MCP)
 
 Estructura del repo:
 
-- `server/` — servidor MCP en TypeScript (contratos de las 73 herramientas en `src/tool-contracts.ts`).
+- `server/` — servidor MCP en TypeScript (contratos de las 75 herramientas en `src/tool-contracts.ts`).
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.

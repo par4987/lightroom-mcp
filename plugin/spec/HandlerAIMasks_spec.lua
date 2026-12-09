@@ -222,6 +222,13 @@ local function setup(opts)
                 return 0
             end,
         },
+        -- Deterministic but distinct ids for invert_mask's copy mode.
+        LrUUID = {
+            generateUUID = function()
+                _G.__uuidSeq = (_G.__uuidSeq or 0) + 1
+                return string.format("00000000-0000-0000-0000-%012d", _G.__uuidSeq)
+            end,
+        },
         LrApplicationView = {
             switchToModule = function(name) table.insert(moduleSwitches, name) end,
         },
@@ -815,5 +822,90 @@ describe("HandlerAIMasks depth range guard", function()
         assert.is_not_nil(src, "cannot read HandlerAIMasks.lua")
         assert.is_not_nil(src:find("LrApplication%.versionTable%(%)", 1), "the handler must ask Lightroom for its version")
         assert.is_not_nil(src:find("major%s*>=%s*16", 1), "the handler must refuse depth range masks on 16.x")
+    end)
+end)
+
+describe("HandlerAIMasks.deleteMasks", function()
+    it("deletes several masks in one guarded write and verifies the count", function()
+        local ctx = setup()
+        seedCorrections(ctx, {
+            storedCorrection("corr-1", { storedMask("mask-1"), storedMask("mask-2") }),
+            storedCorrection("corr-2", { storedMask("mask-3") }),
+        })
+
+        local r = ctx.handler.deleteMasks({ photo_id = 914, mask_ids = { "mask-1", "mask-3" } })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.removed)
+        assert.are.equal(3, r.masks_before)
+        assert.are.equal(1, r.masks_after)
+        assert.is_true(r.verified)
+    end)
+
+    it("reports when none of the ids exist instead of a hollow success", function()
+        local ctx = setup()
+        seedCorrections(ctx, { storedCorrection("corr-1", { storedMask("mask-1") }) })
+
+        local r = ctx.handler.deleteMasks({ photo_id = 914, mask_ids = { "ghost" } })
+
+        assert.is_false(r.success)
+        assert.are.equal(0, r.removed)
+        assert.is_not_nil(r.message:find("None of the given mask ids", 1, true))
+    end)
+
+    it("validates the id list", function()
+        local ctx = setup()
+        assert.has_error(function()
+            ctx.handler.deleteMasks({ photo_id = 914, mask_ids = {} })
+        end, "mask_ids must be a non-empty array (from list_masks)")
+    end)
+end)
+
+describe("HandlerAIMasks.invertMask", function()
+    local function maskById(photo, id)
+        for _, correction in ipairs(photo.getDevelopSettings().MaskGroupBasedCorrections or {}) do
+            for _, mask in ipairs(correction.CorrectionMasks or {}) do
+                if tostring(mask.MaskID) == tostring(id) then return correction, mask end
+            end
+        end
+        return nil
+    end
+
+    it("flips MaskInverted in place", function()
+        local ctx = setup()
+        seedCorrections(ctx, { storedCorrection("corr-1", { storedMask("mask-1") }) })
+
+        local r = ctx.handler.invertMask({ photo_id = 914, mask_id = "mask-1" })
+
+        assert.is_true(r.success)
+        assert.are.equal("in_place", r.mode)
+        local _, mask = maskById(ctx.photo, "mask-1")
+        assert.is_true(mask.MaskInverted)
+    end)
+
+    it("adds an inverted copy with a new id in copy mode", function()
+        local ctx = setup()
+        seedCorrections(ctx, { storedCorrection("corr-1", { storedMask("mask-1") }) })
+
+        local r = ctx.handler.invertMask({ photo_id = 914, mask_id = "mask-1", mode = "copy" })
+
+        assert.is_true(r.success)
+        assert.are.equal("copy", r.mode)
+        assert.is_true(r.mask_id ~= "mask-1")
+        local correction = maskById(ctx.photo, "mask-1")
+        assert.are.equal(2, #correction.CorrectionMasks)
+        local _, copy = maskById(ctx.photo, r.mask_id)
+        assert.is_true(copy.MaskInverted)
+    end)
+
+    it("errors for an unknown mask and an invalid mode", function()
+        local ctx = setup()
+        seedCorrections(ctx, { storedCorrection("corr-1", { storedMask("mask-1") }) })
+        assert.has_error(function()
+            ctx.handler.invertMask({ photo_id = 914, mask_id = "ghost" })
+        end, "No mask with id ghost on this photo (check list_masks)")
+        assert.has_error(function()
+            ctx.handler.invertMask({ photo_id = 914, mask_id = "mask-1", mode = "sideways" })
+        end, "mode must be 'in_place' or 'copy'")
     end)
 end)
