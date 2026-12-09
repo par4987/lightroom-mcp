@@ -269,6 +269,42 @@
     {
       "name": "summarize_develop_settings",
       "description": "Summarize your keepers' Develop settings by camera and ISO band."
+    },
+    {
+      "name": "set_gps",
+      "description": "Set GPS coordinates (and optionally altitude), verified."
+    },
+    {
+      "name": "set_location",
+      "description": "Set IPTC location fields, verified."
+    },
+    {
+      "name": "list_develop_snapshots",
+      "description": "List a photo's Develop snapshots with ids and names."
+    },
+    {
+      "name": "apply_develop_snapshot",
+      "description": "Restore Develop settings from a snapshot."
+    },
+    {
+      "name": "delete_develop_snapshot",
+      "description": "Delete one Develop snapshot."
+    },
+    {
+      "name": "undo_last_step",
+      "description": "Undo one step of Lightroom's shared history (confirm required)."
+    },
+    {
+      "name": "set_ai_metadata",
+      "description": "Store a private AI score and reason per photo."
+    },
+    {
+      "name": "get_ai_metadata",
+      "description": "Read private AI scores and reasons in one batch."
+    },
+    {
+      "name": "match_photo_style",
+      "description": "Copy a reference photo's look onto targets, snapshotting first."
     }
   ],
   "user_config": {

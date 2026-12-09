@@ -74,8 +74,8 @@ const EXPECTED_TOOL_NAMES = [
 ] as const;
 
 describe('TOOL_DEFINITIONS', () => {
-  it('contains exactly 59 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(59);
+  it('contains exactly 68 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(68);
   });
 
   it('tool names are unique', () => {
@@ -173,7 +173,6 @@ describe('tool required fields', () => {
     ['export_develop_preset', ['destination_dir']],
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],
-    ['set_develop_settings', ['photo_id', 'settings']],
     ['ai_denoise', ['photo_id']],
     ['set_flags', ['photo_ids', 'flag']],
     ['get_spots', ['photo_id']],
@@ -198,6 +197,17 @@ describe('tool required fields', () => {
       expect(toolRequired(name)).toBeUndefined();
     },
   );
+
+  it('set_develop_settings takes photo_id+settings or items, never both', () => {
+    // oneOf, not anyOf: an object carrying both forms matches both branches
+    // and is rejected before the plugin has to.
+    const schema = TOOL_DEFINITIONS.find((t) => t.name === 'set_develop_settings')?.inputSchema as {
+      required?: unknown;
+      oneOf?: unknown;
+    };
+    expect(schema.required).toBeUndefined();
+    expect(schema.oneOf).toEqual([{ required: ['photo_id', 'settings'] }, { required: ['items'] }]);
+  });
 });
 
 describe('set_keywords schema', () => {

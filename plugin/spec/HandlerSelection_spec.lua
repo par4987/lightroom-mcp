@@ -286,3 +286,18 @@ describe("HandlerSelection.navigatePhoto", function()
             "direction must be 'next' or 'previous'")
     end)
 end)
+
+describe("HandlerSelection.getSelectedPhotos include_path", function()
+    it("includes the path by default and can omit it", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg" })
+        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", fileName = "b.jpg" })
+        local ctx = setupWithMocks({ photos = { p1, p2 }, targetPhotos = { p1, p2 } })
+
+        local withPath = ctx.handler.getSelectedPhotos({})
+        assert.are.equal("/a.jpg", withPath.photos[1].path)
+
+        local without = ctx.handler.getSelectedPhotos({ include_path = false })
+        assert.are.equal(2, #without.photos)
+        for _, p in ipairs(without.photos) do assert.is_nil(p.path) end
+    end)
+end)

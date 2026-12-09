@@ -203,4 +203,17 @@ describe("HandlerSearch.searchPhotos advanced rules", function()
         })
         assert.are.equal(2, result.count)
     end)
+
+    it("includes the path by default and can omit it", function()
+        -- Default kept on purpose: every existing install already gets it.
+        local withPath = Handler.searchPhotos({})
+        assert.are.equal("/a/sunset.jpg", withPath.photos[1].path)
+
+        local without = Handler.searchPhotos({ include_path = false })
+        assert.are.equal(3, #without.photos)
+        for _, p in ipairs(without.photos) do
+            assert.is_nil(p.path)
+            assert.is_not_nil(p.filename)
+        end
+    end)
 end)

@@ -118,10 +118,12 @@ local function buildSearchDesc(args)
     return desc
 end
 
-local function buildResult(photo)
+local function buildResult(photo, includePath)
     return {
         id = photo.localIdentifier,
-        path = photo:getRawMetadata('path'),
+        -- include_path=false trims the path from every row; it stays on by
+        -- default because every existing install already receives it.
+        path = includePath and photo:getRawMetadata('path') or nil,
         filename = photo:getFormattedMetadata('fileName'),
         rating = photo:getRawMetadata('rating'),
         dateTimeOriginal = photo:getFormattedMetadata('dateTimeOriginal'),
@@ -141,6 +143,8 @@ function SearchHandler.searchPhotos(args)
     if limit < 0 then limit = 0 end
     local offset = math.floor(tonumber(args.offset) or 0)
     if offset < 0 then offset = 0 end
+    -- Default true: every existing caller already receives the path.
+    local includePath = args.include_path ~= false
 
     -- Run the catalog query OUTSIDE withReadAccessDo. findPhotos() runs an
     -- async catalog search that yields; called from inside the read gate on
@@ -162,7 +166,7 @@ function SearchHandler.searchPhotos(args)
     local last = math.min(offset + limit, total)
     catalog:withReadAccessDo(function()
         for i = offset + 1, last do
-            table.insert(results, buildResult(matches[i]))
+            table.insert(results, buildResult(matches[i], includePath))
         end
     end)
 

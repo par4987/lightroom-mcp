@@ -6,10 +6,10 @@ local Log = require 'Log'
 
 local SelectionHandler = {}
 
-local function buildResult(photo)
+local function buildResult(photo, includePath)
     return {
         id = photo.localIdentifier,
-        path = photo:getRawMetadata('path'),
+        path = includePath and photo:getRawMetadata('path') or nil,
         filename = photo:getFormattedMetadata('fileName'),
         rating = photo:getRawMetadata('rating'),
         dateTimeOriginal = photo:getFormattedMetadata('dateTimeOriginal'),
@@ -27,6 +27,8 @@ function SelectionHandler.getSelectedPhotos(args)
     if limit < 0 then limit = 0 end
     local offset = math.floor(tonumber(args.offset) or 0)
     if offset < 0 then offset = 0 end
+    -- Default true: every existing caller already receives the path.
+    local includePath = args.include_path ~= false
 
     -- Acquire the target set OUTSIDE withReadAccessDo. getTargetPhotos() reads
     -- the live view selection, which yields to the UI thread; called from
@@ -44,7 +46,7 @@ function SelectionHandler.getSelectedPhotos(args)
     local results = {}
     catalog:withReadAccessDo(function()
         for i = offset + 1, last do
-            table.insert(results, buildResult(matches[i]))
+            table.insert(results, buildResult(matches[i], includePath))
         end
     end)
 

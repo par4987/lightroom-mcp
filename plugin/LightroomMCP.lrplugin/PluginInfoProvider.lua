@@ -26,6 +26,9 @@ local HandlerAIMasks = require 'HandlerAIMasks'
 local HandlerCatalog = require 'HandlerCatalog'
 local HandlerPreview = require 'HandlerPreview'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
+local HandlerSnapshots = require 'HandlerSnapshots'
+local HandlerUndo = require 'HandlerUndo'
+local HandlerAiMetadata = require 'HandlerAiMetadata'
 local Log = require 'Log'
 
 local DEFAULT_REQUEST_PORT = 58763
@@ -253,6 +256,17 @@ local DISPATCH = {
     create_collection_set = HandlerCollections.createCollectionSet,
     add_range_mask = HandlerAIMasks.addRangeMask,
     toggle_mask_overlay = HandlerAIMasks.toggleMaskOverlay,
+    -- v3.3.0 -- metadata writers, the snapshot cycle, shared undo and the
+    -- plug-in's private AI metadata.
+    set_gps = HandlerMetadata.setGps,
+    set_location = HandlerMetadata.setLocation,
+    list_develop_snapshots = HandlerSnapshots.list,
+    apply_develop_snapshot = HandlerSnapshots.apply,
+    delete_develop_snapshot = HandlerSnapshots.delete,
+    undo_last_step = HandlerUndo.undoLastStep,
+    set_ai_metadata = HandlerAiMetadata.setAiMetadata,
+    get_ai_metadata = HandlerAiMetadata.getAiMetadata,
+    match_photo_style = HandlerDevelop.matchPhotoStyle,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

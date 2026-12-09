@@ -231,6 +231,8 @@ const READ_ONLY_TOOLS = [
   "get_photo_stats",
   "find_duplicate_groups",
   "summarize_develop_settings",
+  "list_develop_snapshots",
+  "get_ai_metadata",
 ] as const;
 
 /**
@@ -245,6 +247,10 @@ const DESTRUCTIVE_TOOLS = [
   "clear_spots",
   "remove_mask",
   "remove_from_catalog",
+  // Snapshots and undo take away work that already exists.
+  "apply_develop_snapshot",
+  "delete_develop_snapshot",
+  "undo_last_step",
 ] as const;
 
 /** Everything else: it writes, but only adds or overwrites its own target. */
@@ -283,6 +289,10 @@ const MUTATING_TOOLS = [
   "navigate_photo",
   "toggle_mask_overlay",
   "manage_view_filter",
+  "set_gps",
+  "set_location",
+  "set_ai_metadata",
+  "match_photo_style",
 ] as const;
 
 /**
@@ -315,6 +325,10 @@ const IDEMPOTENT_TOOLS = new Set<string>([
   "clear_spots",
   "remove_mask",
   "remove_from_catalog",
+  "set_gps",
+  "set_location",
+  "set_ai_metadata",
+  "apply_develop_snapshot",
 ]);
 
 export const READ_ONLY_TOOL_NAMES: readonly string[] = READ_ONLY_TOOLS;
@@ -574,6 +588,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         limit: { type: "number", description: "Max photos to return (default 100; 0 returns only the total)", minimum: 0, maximum: 1000 },
         offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
+        include_path: { type: "boolean", description: "Include each photo's file path (default true). Set false to save context on long listings." },
       },
     },
   },
@@ -587,6 +602,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: {
         limit: { type: "number", description: "Max photos to return (default 100; 0 returns only the total)", minimum: 0, maximum: 1000 },
         offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
+        include_path: { type: "boolean", description: "Include each photo's file path (default true). Set false to save context on long listings." },
       },
     },
   },
@@ -600,6 +616,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
+        sections: {
+          type: "array",
+          items: { type: "string", enum: ["developSettings", "masks"] },
+          description:
+            "Omit for the compact Develop summary (default behaviour). An explicit list (even an empty one) selects exactly those sections: the full stored Develop settings and/or the mask table.",
+        },
       },
       required: ["photo_id"],
     },
@@ -843,6 +865,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         preset_uuid: { type: "string", description: "Preset UUID (preferred)" },
         preset_folder: { type: "string", description: "Preset folder for disambiguation" },
         preset_scope: { type: "string", enum: ["lightroom", "plugin"] },
+        dry_run: {
+          type: "boolean",
+          description:
+            "Resolve the preset and the photos but write nothing: reports would_apply and missing. The preset's individual settings are not reported (applying is the only way the SDK reveals them).",
+        },
       },
       required: ["photo_ids"],
       anyOf: [{ required: ["preset_uuid"] }, { required: ["preset_name"] }],
@@ -869,6 +896,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description:
             "Optional whitelist of SDK setting keys (e.g., Exposure2012, Contrast2012, HueAdjustmentOrange). Omit to copy all.",
         },
+        dry_run: {
+          type: "boolean",
+          description:
+            "Report which targets and keys would change, and write nothing. Details are capped at 10 photos; counts cover every target.",
+        },
       },
       required: ["source_id", "target_ids"],
     },
@@ -891,8 +923,33 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description:
             "Allowlisted SDK setting key/value pairs (e.g., {\"Exposure2012\": 0.5, \"SaturationAdjustmentOrange\": -10})",
         },
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          description:
+            "Set different settings on up to 100 photos in ONE catalog write. Every item is validated before anything is written, so a bad item leaves all photos untouched; errors name the item (items.2).",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              photo_id: photoIdSchema("Photo ID or file path"),
+              settings: {
+                type: "object",
+                properties: developSettingsProperties,
+                additionalProperties: false,
+                minProperties: 1,
+                description: "Allowlisted SDK setting key/value pairs for this photo",
+              },
+            },
+            required: ["photo_id", "settings"],
+          },
+        },
       },
-      required: ["photo_id", "settings"],
+      oneOf: [
+        { required: ["photo_id", "settings"] },
+        { required: ["items"] },
+      ],
     },
   },
   {
@@ -1528,6 +1585,141 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "set_gps",
+    luaHandler: "HandlerMetadata.setGps",
+    description:
+      "Replace GPS coordinates (decimal degrees) on photos and verify them by reading back. Altitude stays unless altitude or clear_altitude is given. Returns updated, verified and missing ids.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        latitude: { type: "number", minimum: -90, maximum: 90, description: "Latitude in decimal degrees (north positive)" },
+        longitude: { type: "number", minimum: -180, maximum: 180, description: "Longitude in decimal degrees (east positive)" },
+        altitude: { type: "number", minimum: -20000, maximum: 100000, description: "Altitude in metres (optional)" },
+        clear_altitude: { type: "boolean", description: "Remove the stored altitude (not valid with altitude)" },
+      },
+      required: ["photo_ids", "latitude", "longitude"],
+    },
+  },
+  {
+    name: "set_location",
+    luaHandler: "HandlerMetadata.setLocation",
+    description:
+      "Set IPTC location fields (the ones get_photo_metadata returns): sublocation, city, state_province, country, iso_country_code. At least one is required; omitted fields stay, empty strings clear. GPS is untouched (use set_gps). Verified by reading every field back.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        sublocation: { type: "string", description: "Venue, landmark or neighbourhood (SDK field 'location')" },
+        city: { type: "string" },
+        state_province: { type: "string" },
+        country: { type: "string" },
+        iso_country_code: { type: "string", description: "ISO 3166 country code (e.g. 'AR', 'US')" },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "list_develop_snapshots",
+    luaHandler: "HandlerSnapshots.list",
+    description: "List a photo's Develop snapshots with their ids and names (the ids apply_develop_snapshot and delete_develop_snapshot take).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_id: photoIdSchema("Photo ID or file path") },
+      required: ["photo_id"],
+    },
+  },
+  {
+    name: "apply_develop_snapshot",
+    luaHandler: "HandlerSnapshots.apply",
+    description:
+      "Restore a photo's Develop settings from one of its snapshots (see list_develop_snapshots). Reports how many settings changed.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        snapshot_id: { type: "string", minLength: 1, description: "Snapshot id returned for this photo" },
+      },
+      required: ["photo_id", "snapshot_id"],
+    },
+  },
+  {
+    name: "delete_develop_snapshot",
+    luaHandler: "HandlerSnapshots.delete",
+    description: "Delete one Develop snapshot belonging to the photo, verified by listing again.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        snapshot_id: { type: "string", minLength: 1, description: "Snapshot id returned for this photo" },
+      },
+      required: ["photo_id", "snapshot_id"],
+    },
+  },
+  {
+    name: "undo_last_step",
+    luaHandler: "HandlerUndo.undoLastStep",
+    description:
+      "Undo ONE step of Lightroom's SHARED undo history (confirm: true required). It may undo a user or other plug-in action after your edit, and Lightroom can merge recent plug-in writes -- even across photos -- into one step. Use only when undoing the current last step is acceptable.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        confirm: { type: "boolean", const: true, description: "Accept undoing the latest step in Lightroom's shared history" },
+      },
+      required: ["confirm"],
+    },
+  },
+  {
+    name: "set_ai_metadata",
+    luaHandler: "HandlerAiMetadata.setAiMetadata",
+    description:
+      "Store an AI score (0-100) and/or a reason (max 1024 chars) in this plug-in's PRIVATE per-photo metadata. It does not touch IPTC, XMP, keywords or export metadata. Omitted fields stay; an empty string clears one.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        score: { oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { const: "" }] },
+        reason: { type: "string", maxLength: 1024 },
+      },
+      required: ["photo_ids"],
+      anyOf: [{ required: ["score"] }, { required: ["reason"] }],
+    },
+  },
+  {
+    name: "get_ai_metadata",
+    luaHandler: "HandlerAiMetadata.getAiMetadata",
+    description:
+      "Read the private AI scores and reasons written by set_ai_metadata, in one batch (up to 1000 ids). Unset fields are omitted; missing ids are reported.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_ids: photoIdArray("Array of photo IDs or file paths") },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "match_photo_style",
+    luaHandler: "HandlerDevelop.matchPhotoStyle",
+    description:
+      "Copy a reference photo's LOOK (global tone, colour, curves, detail, noise, grain, vignette) onto targets. It takes a Develop snapshot on each target first, so apply_develop_snapshot can restore it. Excludes crop, perspective, lens corrections, white balance and local adjustments/masks. No pixel adaptation; the reference cannot be a target.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        reference_id: photoIdSchema("Reference photo ID or file path"),
+        target_ids: photoIdArray("Target photo IDs or file paths"),
+      },
+      required: ["reference_id", "target_ids"],
+    },
+  },
+  {
     name: "get_photo_stats",
     luaHandler: "HandlerPreview.getPhotoStats",
     description:
@@ -1700,13 +1892,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "create_snapshot",
     luaHandler: "HandlerDevelop.createSnapshot",
     description:
-      "Create a named develop snapshot of a photo (an entry in Lightroom's Snapshots panel) — an undo checkpoint before risky edits, e.g., 'before AI denoise' or 'client-approved color'. Create-only: the SDK cannot list or switch snapshots back, so verify in the Snapshots panel.",
+      "Create a named develop snapshot of a photo (an entry in Lightroom's Snapshots panel) — an undo checkpoint before risky edits, e.g., 'before AI denoise' or 'client-approved color'. The created snapshot's id is read back and returned; list_develop_snapshots, apply_develop_snapshot and delete_develop_snapshot manage the rest of the cycle.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
         name: { type: "string", minLength: 1, maxLength: 255, description: "Snapshot name" },
+        replace: { type: "boolean", description: "Replace an existing snapshot with this name (default false; otherwise a duplicate name is an error)" },
       },
       required: ["photo_id", "name"],
     },
@@ -1908,6 +2101,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         collection_name: { type: "string", minLength: 1, description: "Collection name (as shown by list_collections)" },
         limit: { type: "number", description: "Max photos to return (default 100; 0 returns only the total)", minimum: 0, maximum: 1000 },
         offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
+        include_path: { type: "boolean", description: "Include each photo's file path (default true). Set false to save context on long listings." },
       },
       required: ["collection_name"],
     },

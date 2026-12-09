@@ -70,7 +70,12 @@ local function setup(opts)
             child = function(parent, child) return parent .. "/" .. child end,
         },
         LrLogger = helper.defaultLrLogger(),
-        LrTasks = { sleep = function() end },
+        LrTasks = {
+            sleep = function() end,
+            -- Yieldable in the SDK; match_photo_style wraps its per-target work
+            -- in it so one failure does not abort the batch.
+            pcall = function(fn, ...) return pcall(fn, ...) end,
+        },
         LrApplicationView = { switchToModule = function() end },
         LrDevelopController = controller,
     })
@@ -467,6 +472,31 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         end)
     end)
 
+    it("dry_run resolves the preset and photos without applying", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local folders = { fakeFolder("User", { fakePreset("Vibrant") }) }
+        local catalog, Handler = setup({ photos = { p1 }, folders = folders })
+
+        local r = Handler.applyDevelopPreset({
+            photo_ids = { "1", "missing" }, preset_name = "Vibrant", dry_run = true,
+        })
+
+        assert.is_true(r.dry_run)
+        assert.are.equal("Vibrant", r.preset)
+        assert.are.equal(1, r.would_apply)
+        assert.are.same({ "missing" }, r.missing)
+        assert.is_nil(p1.getRawMetadata(p1, "__appliedPreset"))
+        assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+
+    it("rejects a non-boolean dry_run", function()
+        local folders = { fakeFolder("User", { fakePreset("Vibrant") }) }
+        local _, Handler = setup({ photos = {}, folders = folders })
+        assert.has_error(function()
+            Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Vibrant", dry_run = "yes" })
+        end, "dry_run must be a boolean")
+    end)
+
     it("requires photo_ids and preset_name", function()
         local catalog, Handler = setup({ folders = { fakeFolder("U", { fakePreset("X") }) } })
         assert.has_error(function() Handler.applyDevelopPreset({ preset_name = "X" }) end)
@@ -596,6 +626,51 @@ describe("HandlerDevelop.copyDevelopSettings", function()
         assert.has_error(function()
             Handler.copyDevelopSettings({ source_id = "missing", target_ids = { "t" } })
         end)
+    end)
+
+    it("dry_run reports what would change and writes nothing", function()
+        local source = helper.fakePhoto({
+            id = "30", path = "/s.jpg",
+            developSettings = { Exposure2012 = 1.0, Contrast2012 = 25 },
+        })
+        local target = helper.fakePhoto({
+            id = "31", path = "/t.jpg",
+            developSettings = { Exposure2012 = 0.2 },
+        })
+        local catalog, Handler = setup({ photos = { source, target } })
+
+        local r = Handler.copyDevelopSettings({
+            source_id = "30", target_ids = { "31", "ghost" }, dry_run = true,
+        })
+
+        assert.is_true(r.dry_run)
+        assert.are.equal(1, r.would_copy)
+        assert.are.same({ "ghost" }, r.missing)
+        assert.are.equal(2, r.settings_changed_total)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+        assert.is_nil(target.getRawMetadata(target, "__appliedSettings"))
+        -- Exposure would change (0.2 -> 1.0); Contrast would be added.
+        assert.are.same({ "Contrast2012", "Exposure2012" }, r.details[1].settings_changed)
+    end)
+
+    it("dry_run rejects a non-boolean and caps the detail list", function()
+        local source = helper.fakePhoto({ id = "40", path = "/s.jpg", developSettings = { Exposure2012 = 1.0 } })
+        local photos = { source }
+        for i = 1, 15 do
+            photos[#photos + 1] = helper.fakePhoto({ id = tostring(100 + i), path = "/t" .. i .. ".jpg" })
+        end
+        local _, Handler = setup({ photos = photos })
+        local targets = {}
+        for i = 1, 15 do targets[i] = tostring(100 + i) end
+
+        assert.has_error(function()
+            Handler.copyDevelopSettings({ source_id = "40", target_ids = targets, dry_run = "1" })
+        end, "dry_run must be a boolean")
+
+        local r = Handler.copyDevelopSettings({ source_id = "40", target_ids = targets, dry_run = true })
+        assert.are.equal(15, r.would_copy)
+        assert.are.equal(10, #r.details)
+        assert.are.equal(5, r.details_omitted)
     end)
 
     it("requires source_id and target_ids", function()
@@ -821,6 +896,70 @@ describe("HandlerDevelop.setDevelopSettings", function()
 
         assert.is_nil(r.not_applied)
         assert.is_nil(r.warning)
+    end)
+
+    it("sets different settings on many photos with items", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
+        local _, Handler = setup({ photos = { p1, p2 } })
+
+        local r = Handler.setDevelopSettings({ items = {
+            { photo_id = "1", settings = { Exposure2012 = 0.5 } },
+            { photo_id = "2", settings = { Contrast2012 = 20 } },
+        } })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.applied)
+        assert.are.same({}, r.missing)
+        assert.are.same({ Exposure2012 = 0.5 }, p1.getRawMetadata(p1, "__appliedSettings"))
+        assert.are.same({ Contrast2012 = 20 }, p2.getRawMetadata(p2, "__appliedSettings"))
+    end)
+
+    it("validates every item before writing any", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local catalog, Handler = setup({ photos = { p1 } })
+
+        assert.has_error(function()
+            Handler.setDevelopSettings({ items = {
+                { photo_id = "1", settings = { Exposure2012 = 0.5 } },
+                { photo_id = "2", settings = { NotASetting = 1 } },
+            } })
+        end)
+
+        assert.are.equal(0, catalog.getWriteAccessCount())
+        assert.is_nil(p1.getRawMetadata(p1, "__appliedSettings"))
+    end)
+
+    it("rejects mixing items with photo_id and repeated photos", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { p1 } })
+
+        assert.has_error(function()
+            Handler.setDevelopSettings({
+                photo_id = "1", settings = { Exposure2012 = 0.5 },
+                items = { { photo_id = "1", settings = { Exposure2012 = 0.5 } } },
+            })
+        end, "Provide photo_id and settings, or items, not both")
+
+        assert.has_error(function()
+            Handler.setDevelopSettings({ items = {
+                { photo_id = "1", settings = { Exposure2012 = 0.5 } },
+                { photo_id = "1", settings = { Contrast2012 = 5 } },
+            } })
+        end, "items.2.photo_id repeats an earlier item")
+    end)
+
+    it("reports missing photos in an items batch", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.setDevelopSettings({ items = {
+            { photo_id = "1", settings = { Exposure2012 = 0.5 } },
+            { photo_id = "ghost", settings = { Exposure2012 = 0.5 } },
+        } })
+
+        assert.are.equal(1, r.applied)
+        assert.are.same({ "ghost" }, r.missing)
     end)
 end)
 
@@ -1433,5 +1572,90 @@ describe("HandlerDevelop.createSnapshot", function()
             "name is required")
         assert.has_error(function() Handler.createSnapshot({ name = "x" }) end,
             "photo_id is required")
+    end)
+
+    it("rejects a duplicate name unless replace is true", function()
+        local photo = helper.fakePhoto({ id = "914", path = "/a.jpg", __snapshots = { "snap" } })
+        local _, Handler = setup({ photos = { photo } })
+
+        photo.createDevelopSnapshot = function() return false end
+        assert.has_error(function()
+            Handler.createSnapshot({ photo_id = "914", name = "snap" })
+        end, "Snapshot name already exists: snap (pass replace=true to overwrite)")
+
+        photo.createDevelopSnapshot = function(_, name, replace)
+            assert.are.equal("snap", name)
+            assert.is_true(replace)
+            return true
+        end
+        local r = Handler.createSnapshot({ photo_id = "914", name = "snap", replace = true })
+        assert.is_true(r.success)
+        assert.is_true(r.replaced)
+        -- The id is read back from Lightroom, not guessed.
+        assert.is_not_nil(r.snapshot.id)
+    end)
+end)
+
+describe("HandlerDevelop.matchPhotoStyle", function()
+    local function referencePhoto()
+        return helper.fakePhoto({
+            id = "ref", path = "/ref.jpg",
+            developSettings = {
+                Exposure2012 = 1.0, Contrast2012 = 20,
+                Temperature = 6000, WhiteBalance = "Custom",
+                CropLeft = 0.1, PerspectiveVertical = 5, LensProfileEnable = 1,
+                MaskGroupBasedCorrections = { { What = "Correction" } },
+            },
+        })
+    end
+
+    it("copies only style settings and snapshots each target first", function()
+        local reference = referencePhoto()
+        local target = helper.fakePhoto({ id = "t1", path = "/t.jpg", developSettings = { Exposure2012 = 0.2 } })
+        local _, Handler = setup({ photos = { reference, target } })
+
+        local r = Handler.matchPhotoStyle({ reference_id = "ref", target_ids = { "t1", "ghost" } })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.matched)
+        assert.are.same({ "ghost" }, r.missing)
+        local applied = target.getRawMetadata(target, "__appliedSettings")
+        assert.are.equal(1.0, applied.Exposure2012)
+        assert.are.equal(20, applied.Contrast2012)
+        -- White balance, geometry, lens and masks belong to the scene, not the look.
+        assert.is_nil(applied.Temperature)
+        assert.is_nil(applied.WhiteBalance)
+        assert.is_nil(applied.CropLeft)
+        assert.is_nil(applied.PerspectiveVertical)
+        assert.is_nil(applied.LensProfileEnable)
+        assert.is_nil(applied.MaskGroupBasedCorrections)
+        -- A checkpoint exists before the write, so it can be undone.
+        assert.are.equal(1, #target.__meta.__snapshots)
+        assert.is_not_nil(target.__meta.__snapshots[1]:find("Style match from ref", 1, true))
+        assert.are.equal("1", r.results[1].snapshot.id)
+    end)
+
+    it("refuses the reference photo as a target", function()
+        local reference = referencePhoto()
+        local _, Handler = setup({ photos = { reference } })
+        assert.has_error(function()
+            Handler.matchPhotoStyle({ reference_id = "ref", target_ids = { "ref" } })
+        end, "Reference photo must not appear in target_ids")
+    end)
+
+    it("reports a failing target without losing the others", function()
+        local reference = referencePhoto()
+        local bad = helper.fakePhoto({ id = "bad", path = "/bad.jpg" })
+        bad.createDevelopSnapshot = function() error("snapshot store full") end
+        local good = helper.fakePhoto({ id = "good", path = "/good.jpg" })
+        local _, Handler = setup({ photos = { reference, bad, good } })
+
+        local r = Handler.matchPhotoStyle({ reference_id = "ref", target_ids = { "bad", "good" } })
+
+        assert.is_false(r.success)
+        assert.are.equal(1, r.matched)
+        assert.are.equal(1, #r.failures)
+        assert.are.equal("bad", r.failures[1].photo_id)
+        assert.is_not_nil(r.failures[1].reason:find("snapshot store full", 1, true))
     end)
 end)

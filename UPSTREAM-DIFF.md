@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 59 contra 72 herramientas
+## Inventario: 68 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **59** |
+| Herramientas en nuestro fork | **68** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **30** |
+| Compartidas (mismo nombre) | **39** |
 | Solo en nuestro fork | **29** |
-| Solo en upstream | **42** |
+| Solo en upstream | **33** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -69,17 +69,17 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 
 **P1 — robustez en herramientas ya compartidas**
 
-- `dry_run: true` en `copy_develop_settings` y `apply_develop_preset` (2 apariciones en el contrato upstream; **0** en el nuestro).
-- `items: [{photo_id, settings}]` en `set_develop_settings`: hasta 100 fotos en una escritura, validación completa previa y errores que nombran `items.1`.
-- `include_path` en `search_photos`, `get_selected_photos` y `get_collection_photos` (3 apariciones; 0 en las nuestras). Las filas por omisión dejaron de traer `path`.
-- `sections: ["developSettings"|"masks"]` en `get_photo_metadata` (4 apariciones; 0 en las nuestras), con grupo `lensProfile` de solo lectura.
+- `dry_run: true` en `copy_develop_settings` y `apply_develop_preset` (2 apariciones en el contrato upstream; **0** en el nuestro). **Portado en 3.3.0**: en `copy` compara destino por destino y lista las claves que cambiarían (detalle acotado a 10, con totales); en `apply_preset` resuelve preset y fotos y advierte que el SDK solo revela los ajustes del preset al aplicarlo.
+- `items: [{photo_id, settings}]` en `set_develop_settings`: hasta 100 fotos en una escritura, validación completa previa y errores que nombran `items.1`. **Portado en 3.3.0** (el contrato usa `oneOf`: o `photo_id`+`settings` o `items`, nunca ambos).
+- `include_path` en `search_photos`, `get_selected_photos` y `get_collection_photos` (3 apariciones; 0 en las nuestras). Las filas por omisión dejaron de traer `path`. **Portado en 3.3.0 con el default invertido a propósito**: en nuestro fork `include_path` es `true` por defecto, porque todas las instalaciones existentes ya reciben `path`; ponerlo en `false` lo omite.
+- `sections: ["developSettings"|"masks"]` en `get_photo_metadata` (4 apariciones; 0 en las nuestras), con grupo `lensProfile` de solo lectura. **Portado en 3.3.0 sin `lensProfile`**: omitir `sections` mantiene el resumen compacto de siempre; una lista explícita (incluso vacía) selecciona las secciones exactas.
 - Mayor rigor de paginación: `limit` aparece 25 veces en el upstream contra 12 en nuestro fork; `list_develop_presets` pagina con `limit`/`offset` hasta `has_more: false`.
 - `confirm` aparece 17 veces en el upstream contra 11 en el nuestro.
 
 **P2 — funcionalidad nueva**
 
-- `find_duplicate_groups` (dHash + timestamp de captura) — **portado en 3.3.0**; `set_ai_metadata`/`get_ai_metadata` (notas privadas, no keywords), `match_photo_style`, `undo_last_step`.
-- `set_gps`, `set_location`, `set_metadata`, `rename_keyword`, `remove_keyword_subtree`.
+- `find_duplicate_groups` (dHash + timestamp de captura) — **portado en 3.3.0**; `set_ai_metadata`/`get_ai_metadata` (notas privadas, no keywords), `match_photo_style`, `undo_last_step` — **portados en 3.3.0**.
+- `set_gps`, `set_location` — **portados en 3.3.0**; `set_metadata` ya está cubierto por nuestro `batch_metadata`; `rename_keyword`, `remove_keyword_subtree` pendientes.
 - `create_mask_batch` (hasta 200 fotos), `combine_mask`, `invert_mask`, `edit_mask_point_colors`, `delete_masks`.
 - `list_spots`/`update_spot`/`delete_spot`, `get_lens_blur`/`set_lens_blur`, `export_photo_metadata`, `list_export_presets`, `get_folder_photos`, `delete_collection`, `remove_from_collection`.
 
@@ -116,11 +116,13 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 - `jpeg-js@0.4.4` es la única dependencia nueva (JS puro, misma que usa el upstream).
 - 13 specs Lua nuevos y 23 tests TS nuevos; el manifest de `.mcpb` se actualizó para no derivar.
 
+**Estado del resto de la fase 4/5 (2026-11-29):** `dry_run`, `items`, `include_path` y `sections` portados (ver arriba). Se sumaron además 9 herramientas: `set_gps`, `set_location`, `list_develop_snapshots`, `apply_develop_snapshot`, `delete_develop_snapshot`, `undo_last_step`, `set_ai_metadata`, `get_ai_metadata` y `match_photo_style`. El ciclo de snapshots extiende `create_snapshot` (ahora `replace` + id leído de vuelta): el SDK expone `snapshotID` visible pero `deleteDevelopSnapshot()` toma el `id_global`, así que el borrado se niega si el build no lo expone en vez de adivinar. `apply_develop_snapshot`, `delete_develop_snapshot` y `undo_last_step` se clasifican como destructivas: pasan por la confirmación humana de la fase 1 y por el modo solo lectura. `undo_last_step` deshace el historial COMPARTIDO con el usuario, por eso exige `confirm: true` y lo advierte.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **436 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **474 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

@@ -724,11 +724,71 @@ function DevelopHandler.exportDevelopPreset(args)
     return result
 end
 
+-- Lightroom does not necessarily store what it was handed: a key can be dropped
+-- for this photo's format or process version, and floats come back normalised.
+-- Compare with a relative tolerance so 0.75 does not fail as 0.74999.
+local function sameValue(a, b)
+    if type(a) == "number" and type(b) == "number" then
+        return math.abs(a - b) <= 1e-4 * math.max(1, math.abs(b))
+    end
+    if type(a) ~= type(b) then return false end
+    if type(a) ~= "table" then return a == b end
+    for k, v in pairs(a) do
+        if not sameValue(v, b[k]) then return false end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
+-- How many per-photo entries a dry run spells out before only counting them.
+local DRY_RUN_DETAIL_LIMIT = 10
+
+local function requireDryRun(args)
+    if args.dry_run ~= nil and type(args.dry_run) ~= "boolean" then
+        error("dry_run must be a boolean")
+    end
+    return args.dry_run == true
+end
+
 function DevelopHandler.applyDevelopPreset(args)
     args.photo_ids = requirePhotoIdArray(args.photo_ids, "photo_ids", MAX_BULK_PHOTO_IDS)
     local selectedPreset = findPreset(args)
 
     local catalog = LrApplication.activeCatalog()
+
+    if requireDryRun(args) then
+        -- Resolve exactly what would be touched, but write nothing. A preset's
+        -- individual settings are only revealed by applying it, so this
+        -- reports the preset and the photo counts, not a per-slider diff.
+        local wouldApply, missingIds = 0, {}
+        catalog:withReadAccessDo(function()
+            for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
+                if entry.photo then
+                    wouldApply = wouldApply + 1
+                else
+                    missingIds[#missingIds + 1] = tostring(entry.id)
+                end
+            end
+        end)
+        return {
+            success = true,
+            dry_run = true,
+            preset = selectedPreset.name,
+            folder = selectedPreset.folder,
+            scope = selectedPreset.scope,
+            uuid = selectedPreset.uuid,
+            would_apply = wouldApply,
+            missing = missingIds,
+            message = string.format(
+                "Dry run: preset %s would be applied to %d photo(s); nothing was written. "
+                .. "The preset's individual settings are not reported -- applying it is the "
+                .. "only way the SDK reveals them.",
+                selectedPreset.name, wouldApply),
+        }
+    end
+
     local appliedCount = 0
 
     local missingIds = {}
@@ -790,6 +850,45 @@ function DevelopHandler.copyDevelopSettings(args)
         end
     end
 
+    if requireDryRun(args) then
+        -- Compare each target's stored settings with what would be copied and
+        -- write nothing: the caller sees which photos and keys would change.
+        local details, missing = {}, {}
+        local targets, changedTotal = 0, 0
+        catalog:withReadAccessDo(function()
+            for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.target_ids)) do
+                if entry.photo then
+                    targets = targets + 1
+                    local current = entry.photo:getDevelopSettings() or {}
+                    local changed = {}
+                    for key, value in pairs(toApply) do
+                        if not sameValue(current[key], value) then changed[#changed + 1] = key end
+                    end
+                    table.sort(changed)
+                    changedTotal = changedTotal + #changed
+                    if #details < DRY_RUN_DETAIL_LIMIT then
+                        details[#details + 1] = { id = tostring(entry.id), settings_changed = changed }
+                    end
+                else
+                    missing[#missing + 1] = tostring(entry.id)
+                end
+            end
+        end)
+        return {
+            success = true,
+            dry_run = true,
+            source = args.source_id,
+            would_copy = targets,
+            settings_changed_total = changedTotal,
+            details = details,
+            details_omitted = math.max(0, targets - #details),
+            missing = missing,
+            message = string.format(
+                "Dry run: %d photo(s) would receive %d changed setting(s); nothing was written.",
+                targets, changedTotal),
+        }
+    end
+
     local copiedCount = 0
     local missingIds = {}
     local missingCount = 0
@@ -819,25 +918,71 @@ function DevelopHandler.copyDevelopSettings(args)
     }
 end
 
--- Lightroom does not necessarily store what it was handed: a key can be dropped
--- for this photo's format or process version, and floats come back normalised.
--- Compare with a relative tolerance so 0.75 does not fail as 0.74999.
-local function sameValue(a, b)
-    if type(a) == "number" and type(b) == "number" then
-        return math.abs(a - b) <= 1e-4 * math.max(1, math.abs(b))
+local MAX_SETTINGS_BATCH_ITEMS = 100
+
+local function itemName(index)
+    return "items." .. tostring(index)
+end
+
+-- items: [{ photo_id, settings }] sets different settings on up to 100 photos
+-- in one catalog write. Every item is validated BEFORE the write starts, so a
+-- typo in item 7 cannot leave items 1-6 half-applied; errors name the item.
+local function setDevelopSettingsBatch(args)
+    if args.photo_id ~= nil or args.settings ~= nil then
+        error("Provide photo_id and settings, or items, not both")
     end
-    if type(a) ~= type(b) then return false end
-    if type(a) ~= "table" then return a == b end
-    for k, v in pairs(a) do
-        if not sameValue(v, b[k]) then return false end
+    local items = args.items
+    if type(items) ~= "table" or #items == 0 or #items > MAX_SETTINGS_BATCH_ITEMS then
+        error("items must contain 1 to " .. MAX_SETTINGS_BATCH_ITEMS .. " entries")
     end
-    for k in pairs(b) do
-        if a[k] == nil then return false end
+    local count = 0
+    for _ in pairs(items) do count = count + 1 end
+    if count ~= #items then error("items must be an array") end
+
+    local ids, seen = {}, {}
+    for i, item in ipairs(items) do
+        if type(item) ~= "table" then error(itemName(i) .. " must be an object") end
+        ids[i] = requirePhotoId(item.photo_id, itemName(i) .. ".photo_id")
+        if seen[ids[i]] then error(itemName(i) .. ".photo_id repeats an earlier item") end
+        seen[ids[i]] = true
+        local ok, problem = pcall(requireDevelopSettingsObject, item.settings)
+        if not ok then
+            -- Strip the Lua source position so the message points at the item.
+            error(itemName(i) .. ": " .. (tostring(problem):gsub('^[^\r\n]-%.lua"?%]?:%d+: ', "")), 0)
+        end
     end
-    return true
+
+    local catalog = LrApplication.activeCatalog()
+    local photos, missing, byPhoto = {}, {}, {}
+    for index, entry in ipairs(PhotoLookup.resolveMany(catalog, ids)) do
+        if entry.photo then
+            -- A path and an id can name the same photo.
+            local key = tostring(entry.photo.localIdentifier)
+            if byPhoto[key] then
+                error(itemName(index) .. " names the same photo as " .. itemName(byPhoto[key]))
+            end
+            byPhoto[key] = index
+            photos[#photos + 1] = { photo = entry.photo, settings = items[index].settings }
+        else
+            missing[#missing + 1] = tostring(entry.id)
+        end
+    end
+
+    if #photos > 0 then
+        catalog:withWriteAccessDo("Set Develop Settings", function()
+            for _, target in ipairs(photos) do
+                target.photo:applyDevelopSettings(target.settings, "Set Develop Settings")
+            end
+        end)
+    end
+
+    Log.info(string.format("Set develop settings on %d photos (%d missing)", #photos, #missing))
+
+    return { success = true, applied = #photos, missing = missing }
 end
 
 function DevelopHandler.setDevelopSettings(args)
+    if args.items ~= nil then return setDevelopSettingsBatch(args) end
     args.photo_id = requirePhotoId(args.photo_id, "photo_id")
     requireDevelopSettingsObject(args.settings)
 
@@ -894,6 +1039,99 @@ function DevelopHandler.setDevelopSettings(args)
         end
     end
     return result
+end
+
+-- =====================================================================
+-- match_photo_style -- copy the LOOK of a reference photo onto targets
+-- =====================================================================
+--
+-- Only global style settings travel: crop, perspective, lens corrections,
+-- white balance and local adjustments/masks are excluded, because they belong
+-- to the scene or the sensor rather than to the look. Each target gets a
+-- Develop snapshot first, so apply_develop_snapshot can restore it.
+
+local styleMatchSerial = 0
+
+local function isStyleSetting(key)
+    return ALLOWED_DEVELOP_SETTING_LOOKUP[key] ~= nil
+        and not key:match("^Crop") and not key:match("^Perspective")
+        and not key:match("^Lens")
+        and key ~= "WhiteBalance" and key ~= "Temperature" and key ~= "Tint"
+end
+
+function DevelopHandler.matchPhotoStyle(args)
+    local sourceId = requirePhotoId(args.reference_id, "reference_id")
+    local targetIds = requirePhotoIdArray(args.target_ids, "target_ids", MAX_BULK_PHOTO_IDS)
+    local catalog = LrApplication.activeCatalog()
+    local source = PhotoLookup.resolveOne(catalog, sourceId)
+    if not source then error("Reference photo not found: " .. sourceId) end
+    local resolved = PhotoLookup.resolveMany(catalog, targetIds)
+    for _, entry in ipairs(resolved) do
+        if entry.photo and tostring(entry.photo.localIdentifier) == tostring(source.localIdentifier) then
+            error("Reference photo must not appear in target_ids")
+        end
+    end
+
+    local settings = {}
+    catalog:withReadAccessDo(function()
+        for key, value in pairs(source:getDevelopSettings()) do
+            if isStyleSetting(key) then settings[key] = value end
+        end
+    end)
+
+    local results, failures, missing = {}, {}, {}
+    for _, entry in ipairs(resolved) do
+        if not entry.photo then
+            missing[#missing + 1] = tostring(entry.id)
+        else
+            styleMatchSerial = styleMatchSerial + 1
+            local name = string.format("Style match from %s at %d #%d",
+                tostring(source.localIdentifier), os.time(), styleMatchSerial)
+            local ok, reason = LrTasks.pcall(function()
+                catalog:withWriteAccessDo("Snapshot before style match", function()
+                    entry.photo:createDevelopSnapshot(name, false)
+                end)
+                local snapshotId
+                catalog:withReadAccessDo(function()
+                    for _, snapshot in ipairs(entry.photo:getDevelopSnapshots() or {}) do
+                        if snapshot.name == name then
+                            snapshotId = tostring(snapshot.snapshotID)
+                            break
+                        end
+                    end
+                end)
+                local changed = 0
+                catalog:withReadAccessDo(function()
+                    local before = entry.photo:getDevelopSettings() or {}
+                    for key, value in pairs(settings) do
+                        if not sameValue(value, before[key]) then changed = changed + 1 end
+                    end
+                end)
+                catalog:withWriteAccessDo("Match Photo Style", function()
+                    entry.photo:applyDevelopSettings(settings)
+                end)
+                results[#results + 1] = {
+                    photo_id = tostring(entry.id),
+                    snapshot = snapshotId and { id = snapshotId, name = name } or nil,
+                    settings_changed = changed,
+                }
+            end)
+            if not ok then
+                failures[#failures + 1] = { photo_id = tostring(entry.id), reason = tostring(reason) }
+            end
+        end
+    end
+
+    Log.info(string.format("matchPhotoStyle: %d matched, %d failed, %d missing",
+        #results, #failures, #missing))
+    return {
+        success = #failures == 0,
+        reference_id = sourceId,
+        matched = #results,
+        results = results,
+        failures = failures,
+        missing = missing,
+    }
 end
 
 -- White balance presets accepted by the WhiteBalance develop setting. "Auto"
@@ -1791,6 +2029,9 @@ function DevelopHandler.createSnapshot(args)
     if #name > 255 then
         error("name must be at most 255 characters")
     end
+    if args.replace ~= nil and type(args.replace) ~= "boolean" then
+        error("replace must be a boolean")
+    end
 
     local catalog = LrApplication.activeCatalog()
 
@@ -1804,21 +2045,43 @@ function DevelopHandler.createSnapshot(args)
     end
 
     catalog:withWriteAccessDo("Create Develop Snapshot", function()
-        photo:createDevelopSnapshot(name)
+        local created = photo:createDevelopSnapshot(name, args.replace == true)
+        if created == false then
+            error("Snapshot name already exists: " .. name .. " (pass replace=true to overwrite)")
+        end
+    end)
+
+    -- Lightroom publishes the snapshot only after the write gate returns, so
+    -- the id is read back instead of guessed.
+    local snapshot
+    catalog:withReadAccessDo(function()
+        for _, entry in ipairs(photo:getDevelopSnapshots() or {}) do
+            if entry.name == name then
+                snapshot = { id = tostring(entry.snapshotID), name = entry.name }
+                break
+            end
+        end
     end)
 
     Log.info(string.format("createSnapshot('%s') on photo %s", name, tostring(photo.localIdentifier)))
 
-    return {
+    local result = {
         success = true,
         photo = {
             id = photo.localIdentifier,
             path = photo:getRawMetadata('path'),
         },
         name = name,
+        replaced = args.replace == true,
         message = string.format("Created develop snapshot '%s'", name),
-        note = "The SDK cannot list snapshots back; verify visually in Lightroom's Snapshots panel.",
+        note = "Use list_develop_snapshots to see the ids, then apply_develop_snapshot or delete_develop_snapshot.",
     }
+    if snapshot then
+        result.snapshot = snapshot
+    else
+        result.warning = "The snapshot was created but could not be read back by name."
+    end
+    return result
 end
 
 return DevelopHandler

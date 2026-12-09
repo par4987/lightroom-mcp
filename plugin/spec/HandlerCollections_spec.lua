@@ -200,6 +200,18 @@ describe("HandlerCollections.getCollectionPhotos", function()
         assert.are.equal("9", r.photos[1].id)
     end)
 
+    it("includes the path by default and can omit it", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg" })
+        local _, Handler = setup({ collections = { helper.fakeCollection("Boda", { p1 }) } })
+
+        local withPath = Handler.getCollectionPhotos({ collection_name = "Boda" })
+        assert.are.equal("/a.jpg", withPath.photos[1].path)
+
+        local without = Handler.getCollectionPhotos({ collection_name = "Boda", include_path = false })
+        assert.is_nil(without.photos[1].path)
+        assert.are.equal("a.jpg", without.photos[1].filename)
+    end)
+
     it("errors when the collection does not exist", function()
         local _, Handler = setup({})
         assert.has_error(function()

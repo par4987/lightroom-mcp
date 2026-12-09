@@ -4,7 +4,7 @@
 
 > Publicado en npm como **`@pired/lightroom-mcp`** — `npm i -g @pired/lightroom-mcp` · `npx -y @pired/lightroom-mcp`.
 > Fork extendido de [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) (MIT).
-> Mantiene **las 18 herramientas originales** y agrega **41 herramientas nuevas** (**59 en total**).
+> Mantiene **las 18 herramientas originales** y agrega **50 herramientas nuevas** (**68 en total**).
 
 ---
 
@@ -45,6 +45,11 @@
 | `select_photos` / `navigate_photo` | Controla la selección de la UI de Lightroom (por ids o modos: todo/ninguna/invertir) y navega el carrete foto por foto. |
 | `get_photo_status` | Lee bandera + rating + etiqueta de color en una sola llamada (triage: "mostrame las sin bandera"). |
 | `batch_metadata` | IPTC en lote (título, descripción, ubicación, ciudad, país, autor, copyright…), con verificación de lectura por foto. |
+| `set_gps` / `set_location` | Coordenadas GPS (con altitud opcional) y campos IPTC de ubicación, verificados por lectura. |
+| `list_develop_snapshots` / `apply_develop_snapshot` / `delete_develop_snapshot` | Ciclo completo de instantáneas: listar con ids, restaurar y borrar. `create_snapshot` ahora acepta `replace` y devuelve el id creado. |
+| `undo_last_step` | Deshace **un** paso del historial compartido de Lightroom (exige `confirm: true`; puede deshacer una acción tuya o de otro plugin). |
+| `set_ai_metadata` / `get_ai_metadata` | Puntaje 0-100 y motivo (hasta 1024 caracteres) en metadatos **privados** del plugin: no toca IPTC, XMP ni keywords. |
+| `match_photo_style` | Copia el *look* de una foto de referencia (tono, color, curvas, detalle, grano, viñeta) a otras, con instantánea previa en cada destino para poder revertir. |
 | `rotate_photo` | Rotación 90° izquierda/derecha en lote. |
 | `remove_from_catalog` | Quita fotos del catálogo (NO borra archivos) — **exige `confirm: true`**. |
 | `list_folders` / `list_keywords` | Inventario del catálogo: árbol de carpetas con conteos y palabras clave top con sus fotos. |
@@ -166,7 +171,7 @@ El servidor es **MCP estándar sobre stdio** — funciona con cualquier cliente 
 
 ### Filtrar herramientas (`LIGHTROOM_MCP_TOOLS`)
 
-Con 59 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
+Con 68 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
 
 ```json
 "env": { "LIGHTROOM_MCP_TOOLS": "search_photos,get_photo_preview,set_develop_settings,copy_develop_settings" }
@@ -437,7 +442,7 @@ node manual-test.mjs                          # sonda TCP directa (sin MCP)
 
 Estructura del repo:
 
-- `server/` — servidor MCP en TypeScript (contratos de las 59 herramientas en `src/tool-contracts.ts`).
+- `server/` — servidor MCP en TypeScript (contratos de las 68 herramientas en `src/tool-contracts.ts`).
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.

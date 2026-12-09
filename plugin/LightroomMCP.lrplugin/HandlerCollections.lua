@@ -295,12 +295,14 @@ function CollectionsHandler.getCollectionPhotos(args)
 
     local results = {}
     local last = math.min(offset + limit, total)
+    -- Default true: every existing caller already receives the path.
+    local includePath = args.include_path ~= false
     catalog:withReadAccessDo(function()
         for i = offset + 1, last do
             local photo = allPhotos[i]
             table.insert(results, {
                 id = photo.localIdentifier,
-                path = photo:getRawMetadata('path'),
+                path = includePath and photo:getRawMetadata('path') or nil,
                 filename = photo:getFormattedMetadata('fileName'),
                 rating = photo:getRawMetadata('rating'),
                 color_label = PhotoFields.colorLabel(photo),

@@ -100,6 +100,10 @@ local function installStubs(prefs, asyncTasks, opts)
         },
         LrLogger = helper.defaultLrLogger(),
         LrDialogs = { message = function() end },
+        -- Load-time imports of the handler modules pulled in by
+        -- PluginInfoProvider; these specs never call them.
+        LrApplication = { activeCatalog = function() return nil end },
+        LrUndo = { canUndo = function() return false end, undo = function() end },
         LrFunctionContext = {
             postAsyncTaskWithContext = function(name, fn)
                 if opts.tasksStarted then table.insert(opts.tasksStarted, name) end

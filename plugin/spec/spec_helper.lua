@@ -234,9 +234,60 @@ function M.fakePhoto(meta)
         rotateRight = function(_)
             meta.__rotations = (meta.__rotations or 0) + 1
         end,
-        createDevelopSnapshot = function(_, name)
+        createDevelopSnapshot = function(_, name, replace)
             meta.__snapshots = meta.__snapshots or {}
+            meta.__snapshotIds = meta.__snapshotIds or {}
+            meta.__snapshotSeq = meta.__snapshotSeq or 0
+            if replace then
+                for i, existing in ipairs(meta.__snapshots) do
+                    if existing == name then
+                        table.remove(meta.__snapshots, i)
+                        table.remove(meta.__snapshotIds, i)
+                        break
+                    end
+                end
+            end
+            meta.__snapshotSeq = meta.__snapshotSeq + 1
             table.insert(meta.__snapshots, name)
+            table.insert(meta.__snapshotIds, meta.__snapshotSeq)
+            return true
+        end,
+        -- Snapshot entries mirror the SDK: the visible id is snapshotID, and
+        -- deleteDevelopSnapshot takes id_global instead. Ids are STABLE (a
+        -- deletion must not renumber the survivors, as real Lightroom does
+        -- not either).
+        getDevelopSnapshots = function(_)
+            meta.__snapshots = meta.__snapshots or {}
+            meta.__snapshotIds = meta.__snapshotIds or {}
+            for i = 1, #meta.__snapshots do
+                if not meta.__snapshotIds[i] then
+                    meta.__snapshotIds[i] = i
+                    meta.__snapshotSeq = math.max(meta.__snapshotSeq or 0, i)
+                end
+            end
+            local out = {}
+            for i, name in ipairs(meta.__snapshots) do
+                local id = meta.__snapshotIds[i]
+                out[i] = { snapshotID = id, id_global = "global-" .. id, name = name }
+            end
+            return out
+        end,
+        deleteDevelopSnapshot = function(_, id)
+            meta.__deletedSnapshots = meta.__deletedSnapshots or {}
+            table.insert(meta.__deletedSnapshots, id)
+            local wanted = tonumber(tostring(id):match("global%-(%d+)"))
+            if wanted and meta.__snapshots and meta.__snapshotIds then
+                for i, snapshotId in ipairs(meta.__snapshotIds) do
+                    if snapshotId == wanted then
+                        table.remove(meta.__snapshots, i)
+                        table.remove(meta.__snapshotIds, i)
+                        break
+                    end
+                end
+            end
+        end,
+        applyDevelopSnapshot = function(_, id)
+            meta.__appliedSnapshot = id
         end,
     }
 end
