@@ -479,6 +479,9 @@ local copyCounter = 0
             selectionCall = { active = activePhoto, photos = selected }
         end,
         getSelectionCall = function() return selectionCall end,
+        getTargetPhoto = function()
+            return selectionCall and selectionCall.active or nil
+        end,
         -- photo:createVirtualCopy() was removed from the SDK, so the handler
         -- uses catalog:createVirtualCopies(), which clones the CURRENT
         -- SELECTION and then selects the copies it made. That second half is

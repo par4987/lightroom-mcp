@@ -1,4 +1,6 @@
 local LrApplication = import 'LrApplication'
+local LrApplicationView = import 'LrApplicationView'
+local LrTasks = import 'LrTasks'
 
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
@@ -86,27 +88,102 @@ function Handler.apply(args)
     }
 end
 
+local DELETE_POLL_SECONDS = 0.2
+
+local function stillThere(photo, id)
+    for _, snapshot in ipairs(photo:getDevelopSnapshots() or {}) do
+        if tostring(snapshot.snapshotID) == tostring(id) then return true end
+    end
+    return false
+end
+
+-- The SDK only says deleteDevelopSnapshot(id); community reports say the
+-- GLOBAL id while the visible id is snapshotID. Measured on LrC 16.0.1: the
+-- call returns without error but the snapshot stays, so neither id can be
+-- trusted blind -- try both, waiting briefly after each, and only claim
+-- success once the list no longer has it.
+local function waitGone(photo, id, timeoutSeconds)
+    local waited = 0
+    while waited < timeoutSeconds do
+        if not stillThere(photo, id) then return true end
+        LrTasks.sleep(DELETE_POLL_SECONDS)
+        waited = waited + DELETE_POLL_SECONDS
+    end
+    return not stillThere(photo, id)
+end
+
+local SELECT_TIMEOUT_SECONDS = 10
+
+-- Measured on LrC 16.0.1: deleteDevelopSnapshot(id) returns without error and
+-- the snapshot stays listed unless the photo is the active one in Develop.
+-- The upstream activates the photo for the same reason. Selection yields, so
+-- it must stay outside any catalog access gate.
+local function activateInDevelop(catalog, photo)
+    LrApplicationView.switchToModule('develop')
+    local waited = 0
+    while waited < SELECT_TIMEOUT_SECONDS do
+        catalog:setSelectedPhotos(photo, { photo })
+        if catalog:getTargetPhoto() == photo then
+            LrTasks.sleep(0.5) -- let Develop settle before the snapshot call
+            return true
+        end
+        LrTasks.sleep(DELETE_POLL_SECONDS)
+        waited = waited + DELETE_POLL_SECONDS
+    end
+    return false
+end
+
 function Handler.delete(args)
     nonempty(args.snapshot_id, 'snapshot_id')
     local catalog, photo = resolve(args)
     local snapshot = find(photo, args.snapshot_id)
-    if snapshot.id_global == nil then
-        error('This Lightroom build does not expose the global snapshot id, so the '
-            .. 'snapshot cannot be deleted through the SDK')
+
+    local candidates = {}
+    if snapshot.id_global ~= nil then candidates[#candidates + 1] = snapshot.id_global end
+    if snapshot.snapshotID ~= nil
+        and tostring(snapshot.snapshotID) ~= tostring(snapshot.id_global) then
+        candidates[#candidates + 1] = snapshot.snapshotID
+    end
+    if #candidates == 0 then
+        error('This Lightroom build exposes no id this tool can delete the snapshot with')
     end
 
-    catalog:withWriteAccessDo('Delete Develop Snapshot', function()
-        photo:deleteDevelopSnapshot(snapshot.id_global)
+    -- Put the view back afterwards whether the delete worked or not.
+    local previousModule = LrApplicationView.getCurrentModuleName()
+    local previousActive = catalog:getTargetPhoto()
+    local previousSelection = catalog:getTargetPhotos() or {}
+
+    local ok, result = LrTasks.pcall(function()
+        if not activateInDevelop(catalog, photo) then
+            error('Lightroom did not select the photo in Develop')
+        end
+        for _, id in ipairs(candidates) do
+            catalog:withWriteAccessDo('Delete Develop Snapshot', function()
+                photo:deleteDevelopSnapshot(id)
+            end)
+            if waitGone(photo, args.snapshot_id, 5) then
+                return {
+                    success = true,
+                    photo_id = args.photo_id,
+                    snapshot_id = args.snapshot_id,
+                    deleted_with = tostring(id),
+                }
+            end
+        end
+        error('Lightroom did not delete snapshot: ' .. tostring(args.snapshot_id)
+            .. ' (tried ' .. tostring(#candidates) .. ' id form(s); it is still listed)')
     end)
 
-    for _, remaining in ipairs(snapshots(photo)) do
-        if remaining.id == tostring(args.snapshot_id) then
-            error('Lightroom did not delete snapshot: ' .. tostring(args.snapshot_id))
+    LrTasks.pcall(function()
+        if previousModule ~= nil then LrApplicationView.switchToModule(previousModule) end
+        if previousActive ~= nil then
+            catalog:setSelectedPhotos(previousActive, previousSelection)
         end
-    end
+    end)
 
+    if not ok then error(result, 0) end
     Log.info("Deleted develop snapshot " .. tostring(args.snapshot_id))
-    return { success = true, photo_id = args.photo_id, snapshot_id = args.snapshot_id }
+    return result
 end
 
 return Handler

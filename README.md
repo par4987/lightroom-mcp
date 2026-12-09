@@ -45,7 +45,7 @@
 | `select_photos` / `navigate_photo` | Controla la selección de la UI de Lightroom (por ids o modos: todo/ninguna/invertir) y navega el carrete foto por foto. |
 | `get_photo_status` | Lee bandera + rating + etiqueta de color en una sola llamada (triage: "mostrame las sin bandera"). |
 | `batch_metadata` | IPTC en lote (título, descripción, ubicación, ciudad, país, autor, copyright…), con verificación de lectura por foto. |
-| `set_gps` / `set_location` | Coordenadas GPS (con altitud opcional) y campos IPTC de ubicación, verificados por lectura. |
+| `set_gps` / `set_location` | Coordenadas GPS (con altitud opcional) y campos IPTC de ubicación, verificados por lectura. **Medido en LrC 16.0.1:** GPS se escribe bien, pero Lightroom rechaza las claves IPTC de texto (`Unknown key: "city"`); `batch_metadata` sufre lo mismo. Es una limitación de esa versión, no del MCP. |
 | `list_develop_snapshots` / `apply_develop_snapshot` / `delete_develop_snapshot` | Ciclo completo de instantáneas: listar con ids, restaurar y borrar. `create_snapshot` ahora acepta `replace` y devuelve el id creado. |
 | `undo_last_step` | Deshace **un** paso del historial compartido de Lightroom (exige `confirm: true`; puede deshacer una acción tuya o de otro plugin). |
 | `set_ai_metadata` / `get_ai_metadata` | Puntaje 0-100 y motivo (hasta 1024 caracteres) en metadatos **privados** del plugin: no toca IPTC, XMP ni keywords. |
