@@ -196,3 +196,82 @@ describe("HandlerExport.exportPhotos", function()
         end, "Destination folder does not exist and could not be created: /nope")
     end)
 end)
+
+describe("HandlerExport.exportPhotoMetadata", function()
+    -- In-memory file so the handler's write + read-back size check runs for real.
+    local function withFileSystem(fs, fn)
+        local realOpen = io.open
+        io.open = function(path, mode)
+            if mode == "w" then
+                fs[path] = ""
+                return {
+                    write = function(_, data) fs[path] = fs[path] .. data; return true end,
+                    close = function() return true end,
+                }
+            end
+            if mode == "rb" and fs[path] ~= nil then
+                local content = fs[path]
+                return {
+                    seek = function(_, whence)
+                        if whence == "end" then return #content end
+                        return 0
+                    end,
+                    close = function() return true end,
+                }
+            end
+            return realOpen(path, mode)
+        end
+        local ok, err = pcall(fn, fs)
+        io.open = realOpen
+        if not ok then error(err, 0) end
+    end
+
+    it("writes one JSON file with the metadata and verifies the bytes", function()
+        local p1 = helper.fakePhoto({
+            id = "1", path = "/a.jpg", fileName = "a.jpg", rating = 5,
+            title = "Atardecer", keywords = {
+                { getName = function() return "verano" end, getParent = function() return nil end },
+            },
+        })
+        local _, Handler = setup({ photos = { p1 } })
+        local fs = {}
+        withFileSystem(fs, function()
+            local r = Handler.exportPhotoMetadata({
+                photo_ids = { "1", "ghost" }, destination = "C:/out/meta.json",
+            })
+            assert.is_true(r.success)
+            assert.are.equal(1, r.exported)
+            assert.are.same({ "ghost" }, r.missing)
+            assert.are.equal(#fs["C:/out/meta.json"], r.bytes)
+            assert.is_not_nil(fs["C:/out/meta.json"]:find('"verano"', 1, true))
+            assert.is_not_nil(fs["C:/out/meta.json"]:find('"Atardecer"', 1, true))
+        end)
+    end)
+
+    it("refuses to replace an existing destination unless overwrite is true", function()
+        local p1 = helper.fakePhoto({ id = "1" })
+        local _, Handler = setup({
+            photos = { p1 },
+            fs = { ["C:/out/meta.json"] = "file" },
+        })
+
+        assert.has_error(function()
+            Handler.exportPhotoMetadata({ photo_ids = { "1" }, destination = "C:/out/meta.json" })
+        end, "destination already exists; pass overwrite=true to replace it: C:/out/meta.json")
+
+        local fs = {}
+        withFileSystem(fs, function()
+            local r = Handler.exportPhotoMetadata({
+                photo_ids = { "1" }, destination = "C:/out/meta.json", overwrite = true,
+            })
+            assert.is_true(r.success)
+        end)
+    end)
+
+    it("requires a .json destination", function()
+        local _, Handler = setup({})
+        assert.has_error(function()
+            Handler.exportPhotoMetadata({ photo_ids = { "1" }, destination = "C:/out/meta.txt" })
+        end, "destination is required and must end in .json")
+    end)
+end)

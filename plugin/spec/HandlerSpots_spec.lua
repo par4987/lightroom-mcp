@@ -30,6 +30,7 @@ local function setup(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
+        LrTasks = { sleep = function() end },
     })
     package.loaded.HandlerSpots = nil
     return catalog, require 'HandlerSpots'
@@ -194,5 +195,106 @@ describe("HandlerSpots.clearSpots", function()
     it("requires photo_id", function()
         local _, Handler = setup({})
         assert.has_error(function() Handler.clearSpots({}) end)
+    end)
+end)
+
+local function photoWithSpots()
+    return makePhoto({
+        id = "914",
+        developSettings = { RetouchInfo = {
+            "( 0.250000, 0.500000 ), ( heal ), ( 0.100000, 0.500000 ), ( 0.050000 ), ( 1 ), ( 1 ), ( 0 )",
+            "( 0.600000, 0.600000 ), ( clone ), ( 0.700000, 0.600000 ), ( 0.040000 ), ( 1 ), ( 1 ), ( 0 )",
+        } },
+    })
+end
+
+describe("HandlerSpots.updateSpot", function()
+    it("rewrites geometry, verifies it and leaves the other spots alone", function()
+        local photo = photoWithSpots()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.updateSpot({
+            photo_id = "914", index = 1, params = { x = 0.4, radius = 0.08 },
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(0.4, r.spot.x)
+        assert.are.equal(0.08, r.spot.radius)
+        local entries = photo.getDevelopSettings().RetouchInfo
+        assert.is_not_nil(entries[2]:find("clone", 1, true))
+    end)
+
+    it("rejects unsupported params, an empty params table and a bad index", function()
+        local photo = photoWithSpots()
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 1, params = { opacity = 0.5 } })
+        end, "params.opacity is not supported (allowed: x, y, radius, type, source_x, source_y)")
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 1, params = {} })
+        end, "params must set at least one field")
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 0, params = { x = 0.1 } })
+        end, "index must be a 1-based integer (from get_spots)")
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 9, params = { x = 0.1 } })
+        end, "index out of range: the photo has 2 spot(s)")
+        assert.has_error(function()
+            Handler.updateSpot({ photo_id = "914", index = 1, params = { type = "magic" } })
+        end, "params.type must be 'heal' or 'clone'")
+    end)
+
+    it("reports the fields Lightroom did not keep", function()
+        local photo = photoWithSpots()
+        photo.applyDevelopSettings = function() end -- the write is discarded
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.updateSpot({
+            photo_id = "914", index = 1, params = { x = 0.4 },
+        })
+
+        assert.is_false(r.success)
+        assert.are.same({ "x" }, r.not_applied)
+        assert.is_not_nil(r.warning:find("Lightroom did not keep: x", 1, true))
+    end)
+end)
+
+describe("HandlerSpots.deleteSpot", function()
+    it("deletes by index and reports the remaining spots", function()
+        local photo = photoWithSpots()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.deleteSpot({ photo_id = "914", index = 1, confirm = true })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.deleted_index)
+        assert.are.equal(1, r.remaining)
+        assert.are.equal(1, #r.spots)
+        assert.are.equal("clone", r.spots[1].type)
+    end)
+
+    it("requires confirm and a valid index", function()
+        local photo = photoWithSpots()
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            Handler.deleteSpot({ photo_id = "914", index = 1 })
+        end, "deleting a spot needs confirm=true")
+        assert.has_error(function()
+            Handler.deleteSpot({ photo_id = "914", index = 9, confirm = true })
+        end, "index out of range: the photo has 2 spot(s)")
+    end)
+
+    it("says so when Lightroom keeps the spot", function()
+        local photo = photoWithSpots()
+        photo.applyDevelopSettings = function() end
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.deleteSpot({ photo_id = "914", index = 1, confirm = true })
+
+        assert.is_false(r.success)
+        assert.are.equal(2, r.remaining)
+        assert.is_not_nil(r.message:find("did not delete", 1, true))
     end)
 end)

@@ -3,6 +3,7 @@ local LrExportSession = import 'LrExportSession'
 local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
 
+local JSON = require 'JSON'
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
 
@@ -170,6 +171,147 @@ function ExportHandler.exportPhotos(args)
     end
 
     return result
+end
+
+-- =====================================================================
+-- export_photo_metadata -- metadata of many photos to one JSON file
+-- =====================================================================
+--
+-- Cheaper than one get_photo_metadata round trip per photo when the point is
+-- to hand a whole selection to an agent or a spreadsheet. Develop settings are
+-- deliberately left out (they can be huge); use get_develop_settings for those.
+
+local MAX_METADATA_EXPORT = 1000
+
+local function expandHome(path)
+    if path:sub(1, 1) == "~" then
+        return LrPathUtils.getStandardFilePath("home") .. path:sub(2)
+    end
+    return path
+end
+
+local function nonEmpty(fields)
+    local out = {}
+    for key, value in pairs(fields) do
+        if value ~= nil and value ~= "" then out[key] = value end
+    end
+    if next(out) == nil then return nil end
+    return out
+end
+
+local function keywordPath(keyword)
+    local parts = {}
+    local current = keyword
+    while current do
+        table.insert(parts, 1, current:getName())
+        current = current:getParent()
+    end
+    return table.concat(parts, "|")
+end
+
+function ExportHandler.exportPhotoMetadata(args)
+    args = args or {}
+    local destination = args.destination
+    if type(destination) ~= "string" or not destination:lower():match("%.json$") then
+        error("destination is required and must end in .json")
+    end
+    destination = expandHome(destination)
+    if LrFileUtils.exists(destination) and args.overwrite ~= true then
+        error("destination already exists; pass overwrite=true to replace it: " .. destination)
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local ids = args.photo_ids
+    if ids == nil then
+        -- The selection is a UI read that yields: outside any access gate.
+        local selected = catalog:getTargetPhotos() or {}
+        if #selected == 0 then selected = catalog:getAllPhotos() or {} end
+        ids = {}
+        for i, photo in ipairs(selected) do ids[i] = tostring(photo.localIdentifier) end
+    end
+    if type(ids) ~= "table" or #ids == 0 then
+        error("photo_ids is required (or make a selection)")
+    end
+    if #ids > MAX_METADATA_EXPORT then
+        error("photo_ids must contain at most " .. MAX_METADATA_EXPORT .. " photos")
+    end
+
+    local records, missing = {}, {}
+    catalog:withReadAccessDo(function()
+        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, ids)) do
+            local photo = entry.photo
+            if not photo then
+                missing[#missing + 1] = tostring(entry.id)
+            else
+                local keywords, keywordPaths = {}, {}
+                for _, keyword in ipairs(photo:getRawMetadata('keywords') or {}) do
+                    keywords[#keywords + 1] = keyword:getName()
+                    keywordPaths[#keywordPaths + 1] = keywordPath(keyword)
+                end
+                local gps = photo:getRawMetadata('gps')
+                records[#records + 1] = {
+                    id = photo.localIdentifier,
+                    path = photo:getRawMetadata('path'),
+                    filename = photo:getFormattedMetadata('fileName'),
+                    captureTime = photo:getRawMetadata('dateTimeOriginal'),
+                    dimensions = photo:getRawMetadata('dimensions'),
+                    rating = photo:getRawMetadata('rating'),
+                    title = photo:getFormattedMetadata('title'),
+                    caption = photo:getFormattedMetadata('caption'),
+                    gps = gps and {
+                        latitude = gps.latitude,
+                        longitude = gps.longitude,
+                        altitude = photo:getRawMetadata('gpsAltitude'),
+                    } or nil,
+                    location = nonEmpty({
+                        sublocation = photo:getFormattedMetadata('location'),
+                        city = photo:getFormattedMetadata('city'),
+                        stateProvince = photo:getFormattedMetadata('stateProvince'),
+                        country = photo:getFormattedMetadata('country'),
+                        isoCountryCode = photo:getFormattedMetadata('isoCountryCode'),
+                    }),
+                    keywords = keywords,
+                    keywordPaths = keywordPaths,
+                }
+            end
+        end
+    end)
+
+    local payload = JSON:encode({
+        exported_at = os.time(),
+        photos = records,
+    })
+
+    local fh, openErr = io.open(destination, "w")
+    if not fh then
+        error("failed to open destination: " .. tostring(openErr))
+    end
+    local wrote, writeErr = fh:write(payload)
+    local closed, closeErr = fh:close()
+    if not wrote then error("failed to write destination: " .. tostring(writeErr)) end
+    if not closed then error("failed to flush destination: " .. tostring(closeErr)) end
+
+    -- Report what is on disk, not what we meant to write.
+    local bytes = 0
+    local verify = io.open(destination, "rb")
+    if verify then
+        bytes = verify:seek("end") or 0
+        verify:close()
+    end
+    if bytes ~= #payload then
+        error(string.format("destination has %d bytes but %d were written", bytes, #payload))
+    end
+
+    Log.info(string.format("exportPhotoMetadata: %d photo(s) to %s (%d bytes)",
+        #records, destination, bytes))
+
+    return {
+        success = true,
+        exported = #records,
+        destination = destination,
+        bytes = bytes,
+        missing = missing,
+    }
 end
 
 return ExportHandler

@@ -1,4 +1,5 @@
 local LrApplication = import 'LrApplication'
+local LrTasks = import 'LrTasks'
 
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
@@ -167,6 +168,31 @@ local function applyRetouchInfo(photo, entries, historyName)
     }, historyName)
 end
 
+-- Lightroom can accept a RetouchInfo write, serve it back on an immediate
+-- read, and discard it when it next recomputes the develop settings --
+-- measured live on 16.0.1: add_spots reported 2 spots and a later read found
+-- EnableRetouch=true with no entries at all. A throwaway thumbnail forces the
+-- recompute, so the verification below judges the final state.
+local RECOMPUTE_PIXELS = 80
+local RECOMPUTE_TIMEOUT_S = 6.0
+local RECOMPUTE_POLL_S = 0.2
+
+local function forceRecompute(photo)
+    local done = false
+    local ok = pcall(function()
+        photo:requestJpegThumbnail(RECOMPUTE_PIXELS, RECOMPUTE_PIXELS, function()
+            done = true
+        end)
+    end)
+    if not ok then return false end
+    local waited = 0
+    while not done and waited < RECOMPUTE_TIMEOUT_S do
+        LrTasks.sleep(RECOMPUTE_POLL_S)
+        waited = waited + RECOMPUTE_POLL_S
+    end
+    return done
+end
+
 local function resolveOnePhoto(catalog, photoId)
     local photo = nil
     catalog:withReadAccessDo(function()
@@ -246,8 +272,9 @@ function SpotsHandler.addSpots(args)
         appliedSettings = true
     end)
 
-    -- Verify by reading back: if this Lightroom version refuses RetouchInfo
-    -- writes, say so instead of reporting success.
+    -- Verify by reading back AFTER a recompute: if this Lightroom version
+    -- refuses RetouchInfo writes, say so instead of reporting success.
+    forceRecompute(photo)
     local afterEntries, _ = readRetouchInfo(photo)
     local verified = #afterEntries
     local took = verified > beforeCount
@@ -293,6 +320,7 @@ function SpotsHandler.clearSpots(args)
         applyRetouchInfo(photo, {}, "MCP Clear Spots")
     end)
 
+    forceRecompute(photo)
     local afterEntries, _ = readRetouchInfo(photo)
     local cleared = #afterEntries == 0
 
@@ -307,6 +335,145 @@ function SpotsHandler.clearSpots(args)
         message = cleared
             and string.format("Removed all %d spot(s).", beforeCount)
             or string.format("Clear was not verified (%d spots still present); this Lightroom version may require removing them from the Develop panel.", #afterEntries),
+    }
+end
+
+-- =====================================================================
+-- update_spot / delete_spot -- edit the retouch entries by 1-based index
+-- =====================================================================
+--
+-- The index is the position get_spots lists (the raw RetouchInfo array
+-- order). Geometry fields can be rewritten; the opaque tail groups are
+-- preserved verbatim, which is why opacity is NOT a supported parameter
+-- here -- Lightroom's flat spot string does not label those groups, and
+-- guessing which number is opacity could corrupt a spot.
+
+local UPDATABLE_SPOT_FIELDS = {
+    x = true, y = true, radius = true, type = true, source_x = true, source_y = true,
+}
+
+local function requireSpotIndex(value)
+    if type(value) ~= "number" or value ~= math.floor(value) or value < 1 then
+        error("index must be a 1-based integer (from get_spots)")
+    end
+    return value
+end
+
+local function sameSpotValue(a, b)
+    if type(a) == "number" and type(b) == "number" then
+        return math.abs(a - b) <= 1e-4
+    end
+    return a == b
+end
+
+function SpotsHandler.updateSpot(args)
+    args = args or {}
+    requirePhotoId(args)
+    local index = requireSpotIndex(args.index)
+
+    local params = args.params
+    if type(params) ~= "table" then
+        error("params is required (e.g. { x = 0.5, radius = 0.1 })")
+    end
+    local names = {}
+    for key in pairs(params) do
+        if not UPDATABLE_SPOT_FIELDS[key] then
+            error("params." .. tostring(key) .. " is not supported (allowed: "
+                .. "x, y, radius, type, source_x, source_y)")
+        end
+        names[#names + 1] = key
+    end
+    if #names == 0 then error("params must set at least one field") end
+    if params.type ~= nil and params.type ~= "heal" and params.type ~= "clone" then
+        error("params.type must be 'heal' or 'clone'")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local entries = readRetouchInfo(photo)
+    if index > #entries then
+        error(string.format("index out of range: the photo has %d spot(s)", #entries))
+    end
+    local parsed = SpotsHandler.parseSpotString(entries[index])
+    if not parsed then
+        error("spot " .. index .. " is not in the classic flat format; it cannot be edited by index")
+    end
+    for key, value in pairs(params) do parsed[key] = value end
+    entries[index] = buildSpotString(parsed)
+
+    catalog:withWriteAccessDo("Update Spot", function()
+        applyRetouchInfo(photo, entries, "MCP Update Spot")
+    end)
+
+    forceRecompute(photo)
+    local after = readRetouchInfo(photo)
+    local afterParsed = SpotsHandler.parseSpotString(after[index])
+    local mismatched = {}
+    if afterParsed then
+        for key in pairs(params) do
+            if not sameSpotValue(afterParsed[key], parsed[key]) then mismatched[#mismatched + 1] = key end
+        end
+    else
+        mismatched = names
+    end
+
+    Log.info(string.format("updateSpot(%d): %d field(s), %d mismatched",
+        index, #names, #mismatched))
+    local result = {
+        success = #mismatched == 0,
+        photo_id = photo.localIdentifier,
+        index = index,
+        changed = names,
+        spot = afterParsed,
+    }
+    if #mismatched > 0 then
+        result.not_applied = mismatched
+        result.warning = "Lightroom did not keep: " .. table.concat(mismatched, ", ")
+    end
+    return result
+end
+
+function SpotsHandler.deleteSpot(args)
+    args = args or {}
+    requirePhotoId(args)
+    local index = requireSpotIndex(args.index)
+    if args.confirm ~= true then
+        error("deleting a spot needs confirm=true")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local entries = readRetouchInfo(photo)
+    local beforeCount = #entries
+    if index > beforeCount then
+        error(string.format("index out of range: the photo has %d spot(s)", beforeCount))
+    end
+    table.remove(entries, index)
+
+    catalog:withWriteAccessDo("Delete Spot", function()
+        applyRetouchInfo(photo, entries, "MCP Delete Spot")
+    end)
+
+    forceRecompute(photo)
+    local after = readRetouchInfo(photo)
+    local deleted = #after == beforeCount - 1
+
+    Log.info(string.format("deleteSpot(%d): %d -> %d", index, beforeCount, #after))
+    local spots = {}
+    for _, entry in ipairs(after) do
+        spots[#spots + 1] = SpotsHandler.parseSpotString(entry) or { raw = entry, unparsed = true }
+    end
+    return {
+        success = deleted,
+        photo_id = photo.localIdentifier,
+        deleted_index = index,
+        remaining = #after,
+        spots = spots,
+        message = deleted
+            and string.format("Deleted spot %d; %d remain (later indices shifted).", index, #after)
+            or "Lightroom did not delete the spot; the photo still has all of them.",
     }
 end
 

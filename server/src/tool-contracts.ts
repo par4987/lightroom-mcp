@@ -252,6 +252,7 @@ const DESTRUCTIVE_TOOLS = [
   "apply_develop_snapshot",
   "delete_develop_snapshot",
   "undo_last_step",
+  "delete_spot",
 ] as const;
 
 /** Everything else: it writes, but only adds or overwrites its own target. */
@@ -300,6 +301,8 @@ const MUTATING_TOOLS = [
   "remove_keyword_subtree",
   "delete_masks",
   "invert_mask",
+  "update_spot",
+  "export_photo_metadata",
 ] as const;
 
 /**
@@ -1176,6 +1179,72 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         photo_id: photoIdSchema("Photo ID or file path"),
       },
       required: ["photo_id"],
+    },
+  },
+  {
+    name: "update_spot",
+    luaHandler: "HandlerSpots.updateSpot",
+    description:
+      "Rewrite the geometry of one spot (from get_spots, 1-based index): x, y, radius, type ('heal'/'clone'), source_x, source_y. The opaque tail groups are preserved verbatim, so opacity is NOT exposed: Lightroom's flat spot string does not label them and guessing could corrupt the spot. Reads back and reports which fields Lightroom did not keep.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        index: { type: "integer", minimum: 1, description: "1-based spot index from get_spots" },
+        params: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            x: { type: "number", minimum: 0, maximum: 1 },
+            y: { type: "number", minimum: 0, maximum: 1 },
+            radius: { type: "number", minimum: 0, maximum: 1 },
+            type: { type: "string", enum: ["heal", "clone"] },
+            source_x: { type: "number", minimum: 0, maximum: 1 },
+            source_y: { type: "number", minimum: 0, maximum: 1 },
+          },
+          description: "Fields to change (at least one)",
+        },
+      },
+      required: ["photo_id", "index", "params"],
+    },
+  },
+  {
+    name: "delete_spot",
+    luaHandler: "HandlerSpots.deleteSpot",
+    description:
+      "Delete one spot by its 1-based index from get_spots (confirm: true required). Later indices shift down. Reads the list back and returns the remaining spots; an invalid index fails without changing anything.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        index: { type: "integer", minimum: 1, description: "1-based spot index from get_spots" },
+        confirm: { type: "boolean", const: true, description: "Accept deleting this spot" },
+      },
+      required: ["photo_id", "index", "confirm"],
+    },
+  },
+  {
+    name: "export_photo_metadata",
+    luaHandler: "HandlerExport.exportPhotoMetadata",
+    description:
+      "Write metadata for up to 1000 photos to one JSON file on disk: file path, capture time, dimensions, rating, title, caption, GPS, IPTC location, keywords and keyword paths. No develop settings. Omitted photo_ids uses the current selection (or the filmstrip if nothing is selected). Refuses to replace an existing file unless overwrite=true, and verifies the bytes written.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Array of photo IDs or file paths (default: current selection)"),
+        destination: {
+          type: "string",
+          minLength: 1,
+          pattern: "\\.json$",
+          description: "Path of the .json file to write; a leading ~/ is expanded",
+        },
+        overwrite: { type: "boolean", description: "Replace the file if it already exists (default false: fail instead)" },
+      },
+      required: ["destination"],
     },
   },
   {

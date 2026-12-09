@@ -276,6 +276,10 @@ local DISPATCH = {
     -- Mask batch: removal by list and inversion, through the guarded writer.
     delete_masks = HandlerAIMasks.deleteMasks,
     invert_mask = HandlerAIMasks.invertMask,
+    -- Spot editing by index and bulk metadata export.
+    update_spot = HandlerSpots.updateSpot,
+    delete_spot = HandlerSpots.deleteSpot,
+    export_photo_metadata = HandlerExport.exportPhotoMetadata,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

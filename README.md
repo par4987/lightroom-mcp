@@ -55,6 +55,8 @@
 | `rename_keyword` / `remove_keyword_subtree` | Renombra un keyword conservando su árbol (fotos, padres, hijos, sinónimos), o desengancha un subárbol completo de las fotos indicadas (o de todo el catálogo con `catalog_wide`). |
 | `delete_masks` | Borra varias máscaras de una foto por id en una sola escritura protegida, verificando el conteo restante. |
 | `invert_mask` | Invierte una máscara por id: en el lugar o como copia invertida con los mismos ajustes. Pasa por el guard de máscaras: si Lightroom no conserva el cambio, revierte y lo reporta. |
+| `update_spot` / `delete_spot` | Reescribe la geometría de un spot por índice (x, y, radio, tipo, origen) o lo borra (con `confirm`). Verifican tras forzar recomputo. |
+| `export_photo_metadata` | Exporta metadatos de hasta 1000 fotos a un único JSON en disco (ruta, fecha, dimensiones, rating, título, descripción, GPS, ubicación IPTC, keywords y sus rutas), sin ajustes de revelado. Se niega a pisar un archivo existente salvo `overwrite`. |
 | `rotate_photo` | Rotación 90° izquierda/derecha en lote. |
 | `remove_from_catalog` | Quita fotos del catálogo (NO borra archivos) — **exige `confirm: true`**. |
 | `list_folders` / `list_keywords` | Inventario del catálogo: árbol de carpetas con conteos y palabras clave top con sus fotos. |
