@@ -1,6 +1,6 @@
 # Diff contra el upstream y plan de funcionalidad
 
-**Fecha:** 2026-12-10 · **Nuestro fork:** 3.4.0 (`@pired/lightroom-mcp`, en desarrollo; 3.3.0 es la publicada) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
+**Fecha:** 2026-12-10 · **Nuestro fork:** 3.5.0 (`@pired/lightroom-mcp`, en desarrollo; 3.4.0 es la publicada) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
 
 Este documento responde a una pregunta concreta: ¿seguimos añadiendo funcionalidad a nuestro MCP o migramos al "oficial" de Adobe? La respuesta es **seguir con el nuestro y usar el upstream como fuente de cherry-picks**. Adobe no ofrece hoy nada que sustituya el acceso al catálogo local de Lightroom Classic.
 
@@ -163,7 +163,7 @@ Con esto quedan **19 entradas del upstream**, casi todas variantes de nombre de 
 | `create_develop_snapshot` | `create_snapshot` (`replace` + id devuelto) | **Cubierto**. |
 | `apply_auto_adjustments` | `apply_auto` (ya acepta `photo_ids`) | **Cubierto**. |
 | `reset_develop_adjustments` | `reset_develop` | **Cubierto** desde este lote: acepta `photo_ids` (hasta 100), con resultados por foto y deadline. Validado en vivo con 2 copias virtuales. |
-| `apply_denoise` | `ai_denoise` | **Parcial**: una foto por llamada (la vía nativa maneja menús de la UI). |
+| `apply_denoise` | `ai_denoise` | **Cubierto** desde este lote: acepta `photo_ids` (hasta 100) con resultados por foto y deadline; validado en vivo con 2 copias virtuales (fallback manual por ser JPEG). |
 | `list_spots` | `get_spots` (incluye `RetouchAreas`) | **Cubierto**, con más datos. |
 | `create_gradient_mask` | `add_local_adjustment` + `update_gradient_mask` + `combine_mask` | **Cubierto**. |
 | `create_brush_mask` | `add_local_adjustment` (`mask_type: brush`) + `add_brush_strokes` | **Cubierto**. |
@@ -171,7 +171,7 @@ Con esto quedan **19 entradas del upstream**, casi todas variantes de nombre de 
 | `get_mask` | `list_masks` + `read_local_adjustments` + `get_develop_settings` | **Cubierto** (repartido en tres lecturas). |
 | `create_mask` | `add_ai_mask` | **Cubierto**. |
 
-Resumen: 11 cubiertas, 3 parciales y 2 bloqueadas. Lo pendiente de valor real es el lote de `ai_denoise` y los campos extra de `set_metadata`.
+Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real son los campos extra de `set_metadata`.
 
 **Decimoséptimo lote (2026-12-10, 89 herramientas):** `list_export_presets`, el único de la columna "falta" que se podía resolver sin la UI. Nuevo `ExportPresets.lua`: recorre la carpeta de presets exportación del usuario y parsea los `.lrtemplate` como TEXTO (nunca se ejecutan; su formato es Lua tolerante con `ZSTR`), extrayendo título, carpeta, formato, calidad, tamaño, patrón de nombre y destino, y marcando `usable` solo para exportaciones a disco duro. Dos bugs encontrados en vivo: `LrFileUtils.directoryEntries` devuelve un ITERADOR (no una tabla) -- nuestro propio `pruneOldPreviews` también lo asumía mal -- y una herramienta de solo lectura que devuelve vacío sin explicación es indistinguible de "no hay presets", así que ahora devuelve `diagnostics` (raíces probadas, raíz usada, archivos vistos) cuando no lista nada. Validado en vivo: 9 presets reales de esta instalación.
 
@@ -179,7 +179,7 @@ Resumen: 11 cubiertas, 3 parciales y 2 bloqueadas. Lo pendiente de valor real es
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **551 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **553 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

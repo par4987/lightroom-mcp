@@ -173,7 +173,6 @@ describe('tool required fields', () => {
     ['export_develop_preset', ['destination_dir']],
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],
-    ['ai_denoise', ['photo_id']],
     ['set_flags', ['photo_ids', 'flag']],
     ['get_spots', ['photo_id']],
     ['add_spots', ['photo_id', 'spots']],
@@ -197,6 +196,15 @@ describe('tool required fields', () => {
       expect(toolRequired(name)).toBeUndefined();
     },
   );
+
+  it.each(['reset_develop', 'ai_denoise'])('%s takes one photo or a batch, never both', (name) => {
+    const schema = TOOL_DEFINITIONS.find((t) => t.name === name)?.inputSchema as {
+      required?: unknown;
+      oneOf?: { required?: string[] }[];
+    };
+    expect(schema.required).toBeUndefined();
+    expect(schema.oneOf?.map((branch) => branch.required)).toEqual([['photo_id'], ['photo_ids']]);
+  });
 
   it('set_develop_settings takes photo_id+settings or items, never both', () => {
     // oneOf, not anyOf: an object carrying both forms matches both branches

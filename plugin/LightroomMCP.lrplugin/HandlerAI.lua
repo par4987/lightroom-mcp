@@ -246,8 +246,13 @@ local function photoIsDenoisable(photo)
     return format ~= nil and DENOISABLE_FORMATS[format] == true
 end
 
+local denoiseBatch
+
 function AIHandler.aiDenoise(args)
     args = args or {}
+    if args.photo_ids ~= nil then
+        return denoiseBatch(args)
+    end
     if args.photo_id == nil or args.photo_id == "" then
         error("photo_id is required")
     end
@@ -464,6 +469,66 @@ function AIHandler.setNoiseReduction(args)
         verified = appliedSettings,
         message = string.format("Applied noise reduction to %d photos (%d ids not found)",
             updatedCount, #missingIds),
+    }
+end
+
+-- The same per-photo denoise for up to 100 photos, one result each, bounded by
+-- a deadline. Native AI Denoise renders a DNG per photo, so on a slow machine
+-- only a few fit in one call: the untouched tail comes back as remaining_ids.
+local DENOISE_BATCH_MAX = 100
+local DENOISE_BATCH_DEADLINE_S = 240
+
+denoiseBatch = function(args)
+    local ids = args.photo_ids
+    if type(ids) ~= "table" or #ids == 0 or #ids > DENOISE_BATCH_MAX then
+        error("photo_ids must contain 1 to " .. DENOISE_BATCH_MAX .. " photo IDs")
+    end
+    local shared = {}
+    for key, value in pairs(args) do
+        if key ~= "photo_ids" then shared[key] = value end
+    end
+
+    local started = os.time()
+    local deadline = started + DENOISE_BATCH_DEADLINE_S
+    local results, remaining = {}, {}
+    local applied, notApplied, failed = 0, 0, 0
+    for index, id in ipairs(ids) do
+        if os.time() >= deadline then
+            for rest = index, #ids do remaining[#remaining + 1] = ids[rest] end
+            break
+        end
+        local callArgs = {}
+        for key, value in pairs(shared) do callArgs[key] = value end
+        callArgs.photo_id = id
+        local ok, result = LrTasks.pcall(function()
+            return AIHandler.aiDenoise(callArgs)
+        end)
+        if ok then
+            if result.success then applied = applied + 1 else notApplied = notApplied + 1 end
+            results[#results + 1] = {
+                photo_id = id,
+                success = result.success,
+                method = result.method,
+                message = result.message or result.reason,
+            }
+        else
+            failed = failed + 1
+            results[#results + 1] = { photo_id = id, success = false, error = tostring(result) }
+        end
+    end
+
+    Log.info(string.format("aiDenoiseBatch: %d applied, %d not applied, %d failed, %d remaining",
+        applied, notApplied, failed, #remaining))
+    return {
+        success = failed == 0,
+        requested = #ids,
+        applied = applied,
+        not_applied = notApplied,
+        failed = failed,
+        results = results,
+        complete = #remaining == 0,
+        remaining_ids = remaining,
+        seconds = os.time() - started,
     }
 end
 

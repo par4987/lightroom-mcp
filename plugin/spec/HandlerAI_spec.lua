@@ -52,6 +52,8 @@ local function setup(opts)
         LrTasks = {
             sleep = function() end,
             execute = function() return "" end,
+            -- The batch wrapper guards each photo with LrTasks.pcall.
+            pcall = function(fn, ...) return pcall(fn, ...) end,
         },
     })
     package.loaded.HandlerAI = nil
@@ -205,5 +207,38 @@ describe("HandlerAI.aiDenoise", function()
         assert.has_error(function()
             Handler.aiDenoise({ photo_id = "1", fallback = "maybe" })
         end)
+    end)
+end)
+
+describe("HandlerAI.aiDenoise batch", function()
+    it("denoises several photos and returns one result per photo", function()
+        local p1 = makePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg" })
+        local p2 = makePhoto({ id = "2", path = "/b.jpg", fileName = "b.jpg" })
+        local _, Handler = setup({ photos = { p1, p2 } })
+
+        local r = Handler.aiDenoise({ photo_ids = { "1", "2" } })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.requested)
+        assert.are.equal(2, r.applied)
+        assert.are.equal(0, r.failed)
+        assert.is_true(r.complete)
+        assert.are.same({}, r.remaining_ids)
+        assert.are.equal("manual_fallback", r.results[1].method)
+    end)
+
+    it("isolates a missing photo and validates the batch size", function()
+        local p1 = makePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg" })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.aiDenoise({ photo_ids = { "1", "ghost" } })
+
+        assert.is_false(r.success)
+        assert.are.equal(1, r.applied)
+        assert.are.equal(1, r.failed)
+        assert.is_not_nil(r.results[2].error)
+
+        assert.has_error(function() Handler.aiDenoise({ photo_ids = {} }) end,
+            "photo_ids must contain 1 to 100 photo IDs")
     end)
 end)

@@ -998,6 +998,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path (must be RAW or DNG for the native path)"),
+        photo_ids: photoIdArray("Batch: photo IDs or file paths (up to 100)"),
         fallback: {
           type: "string",
           enum: ["manual", "none"],
@@ -1057,7 +1058,9 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           },
         },
       },
-      required: ["photo_id"],
+      // One photo or a batch, never both. A batch returns one result per
+      // photo and stops at 240 s with remaining_ids.
+      oneOf: [{ required: ["photo_id"] }, { required: ["photo_ids"] }],
     },
   },
   {
