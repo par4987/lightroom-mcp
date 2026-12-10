@@ -935,6 +935,179 @@ function LocalAdjustmentsHandler.createMaskBatch(args)
 end
 
 -- =====================================================================
+-- set_mask_curves / edit_mask_point_colors
+-- =====================================================================
+--
+-- Both write fields Lightroom stores on the correction (or its range mask),
+-- learned from hand-made samples on LrC 16.0.1:
+--   * local curves are STRING pairs: MainCurve = { "0,0", "95,130", "255,255" }
+--     (RedCurve/GreenCurve/BlueCurve for the channels);
+--   * point color is CorrectionRangeMask = { Type = 1, PointModels = {
+--     "x y r g b t" }, SampleType, Version, ColorAmount, Invert }.
+
+local MASK_CURVE_CHANNELS = {
+    main = "MainCurve",
+    red = "RedCurve",
+    green = "GreenCurve",
+    blue = "BlueCurve",
+}
+
+local function normalizeMaskCurve(points)
+    if type(points) ~= "table" or #points == 0 then
+        error("points must contain at least one [x, y] pair")
+    end
+    local clean = {}
+    for i, point in ipairs(points) do
+        if type(point) ~= "table" or type(point[1]) ~= "number" or type(point[2]) ~= "number" then
+            error("points[" .. i .. "] must be [x, y] numbers")
+        end
+        local x, y = point[1], point[2]
+        if x < 0 or x > 255 or y < 0 or y > 255 then
+            error("points[" .. i .. "] must be within 0..255")
+        end
+        if #clean > 0 and x <= clean[#clean][1] then
+            error("points x must be strictly increasing")
+        end
+        clean[#clean + 1] = { x, y }
+    end
+    local endpointsAdded = false
+    if clean[1][1] ~= 0 then table.insert(clean, 1, { 0, 0 }); endpointsAdded = true end
+    if clean[#clean][1] ~= 255 then clean[#clean + 1] = { 255, 255 }; endpointsAdded = true end
+    return clean, endpointsAdded
+end
+
+local function formatMaskCurve(points)
+    local out = {}
+    for _, point in ipairs(points) do
+        out[#out + 1] = string.format("%g,%g", point[1], point[2])
+    end
+    return out
+end
+
+function LocalAdjustmentsHandler.setMaskCurves(args)
+    args = args or {}
+    if args.photo_id == nil or args.photo_id == "" then error("photo_id is required") end
+    if args.mask_id == nil or args.mask_id == "" then error("mask_id is required (from list_masks)") end
+    local channel = args.channel or "main"
+    local key = MASK_CURVE_CHANNELS[channel]
+    if not key then error("channel must be one of: main, red, green, blue") end
+    local points, endpointsAdded = normalizeMaskCurve(args.points)
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+    if not findMaskComponent(readCorrections(photo), args.mask_id) then
+        error("No mask with id " .. tostring(args.mask_id) .. " on this photo (check list_masks)")
+    end
+
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = "MCP Set Mask Curve",
+        build = function(previous)
+            local correction = findCorrectionByMaskId(previous, args.mask_id)
+            if not correction then error("mask disappeared before the write") end
+            correction[key] = formatMaskCurve(points)
+            return previous
+        end,
+    })
+
+    local after = findCorrectionByMaskId(readCorrections(photo), args.mask_id)
+    Log.info(string.format("setMaskCurves(%s, %s): %d point(s)",
+        tostring(args.mask_id), channel, #points))
+    return {
+        success = after ~= nil,
+        photo_id = photo.localIdentifier,
+        mask_id = tostring(args.mask_id),
+        channel = channel,
+        points = points,
+        endpoints_added = endpointsAdded or nil,
+        stored = after and after[key] or nil,
+    }
+end
+
+local POINT_MODEL_FIELDS = 6
+
+local function validatePointModels(list)
+    if type(list) ~= "table" then
+        error("point_models must be an array of strings, each 'x y r g b t' as Lightroom stores them")
+    end
+    for i, entry in ipairs(list) do
+        if type(entry) ~= "string" then
+            error("point_models[" .. i .. "] must be a string")
+        end
+        local count = 0
+        for token in entry:gmatch("%S+") do
+            if tonumber(token) == nil then
+                error("point_models[" .. i .. "] must contain numbers only")
+            end
+            count = count + 1
+        end
+        if count ~= POINT_MODEL_FIELDS then
+            error("point_models[" .. i .. "] must contain exactly " .. POINT_MODEL_FIELDS .. " numbers")
+        end
+    end
+end
+
+function LocalAdjustmentsHandler.editMaskPointColors(args)
+    args = args or {}
+    if args.photo_id == nil or args.photo_id == "" then error("photo_id is required") end
+    if args.mask_id == nil or args.mask_id == "" then error("mask_id is required (a color range mask from list_masks)") end
+
+    local hasAmount = args.color_amount ~= nil
+    local hasInvert = args.invert ~= nil
+    local hasPoints = args.point_models ~= nil
+    if not (hasAmount or hasInvert or hasPoints) then
+        error("give at least one of color_amount, invert or point_models")
+    end
+    if hasAmount and (type(args.color_amount) ~= "number"
+        or args.color_amount < 0 or args.color_amount > 1) then
+        error("color_amount must be a number between 0 and 1")
+    end
+    if hasInvert and type(args.invert) ~= "boolean" then
+        error("invert must be a boolean")
+    end
+    if hasPoints then validatePointModels(args.point_models) end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local function findColorRange(corrections)
+        local _, mask = findMaskComponent(corrections, args.mask_id)
+        local range = mask and mask.CorrectionRangeMask
+        if type(range) ~= "table" or range.Type ~= 1 then return nil end
+        return range
+    end
+
+    if not findColorRange(readCorrections(photo)) then
+        error("Mask " .. tostring(args.mask_id)
+            .. " is not a color range mask on this photo (check list_masks)")
+    end
+
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = "MCP Edit Point Colors",
+        build = function(previous)
+            local range = findColorRange(previous)
+            if not range then error("the color range mask disappeared before the write") end
+            if hasAmount then range.ColorAmount = args.color_amount end
+            if hasInvert then range.Invert = args.invert end
+            if hasPoints then range.PointModels = args.point_models end
+            return previous
+        end,
+    })
+
+    local range = findColorRange(readCorrections(photo)) or {}
+    Log.info(string.format("editMaskPointColors(%s): amount=%s invert=%s points=%s",
+        tostring(args.mask_id), tostring(range.ColorAmount), tostring(range.Invert),
+        tostring(type(range.PointModels) == "table" and #range.PointModels or 0)))
+    return {
+        success = true,
+        photo_id = photo.localIdentifier,
+        mask_id = tostring(args.mask_id),
+        color_amount = range.ColorAmount,
+        invert = range.Invert,
+        point_models = range.PointModels,
+    }
+end
+
+-- =====================================================================
 -- combine_mask -- add/subtract/intersect one mask into another correction
 -- =====================================================================
 --

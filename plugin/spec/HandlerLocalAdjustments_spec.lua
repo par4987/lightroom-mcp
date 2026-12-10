@@ -877,6 +877,124 @@ describe("HandlerLocalAdjustments.updateGradientMask", function()
     end)
 end)
 
+describe("HandlerLocalAdjustments.setMaskCurves", function()
+    local function curvePhoto()
+        local existing = sampleCorrection()
+        existing.CorrectionMasks[1].MaskID = "curve-1"
+        return makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { existing } },
+        })
+    end
+
+    it("writes the curve as Lightroom's string pairs, adding endpoints", function()
+        local photo = curvePhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.setMaskCurves({
+            photo_id = "1", mask_id = "curve-1", points = { { 95, 130 } },
+        })
+
+        assert.is_true(r.success)
+        assert.is_true(r.endpoints_added)
+        assert.are.same({ "0,0", "95,130", "255,255" }, r.stored)
+        local stored = photo.getDevelopSettings().MaskGroupBasedCorrections[1].MainCurve
+        assert.are.same({ "0,0", "95,130", "255,255" }, stored)
+    end)
+
+    it("writes a channel curve", function()
+        local photo = curvePhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        Handler.setMaskCurves({ photo_id = "1", mask_id = "curve-1", channel = "red", points = { { 64, 80 } } })
+
+        local correction = photo.getDevelopSettings().MaskGroupBasedCorrections[1]
+        assert.are.same({ "0,0", "64,80", "255,255" }, correction.RedCurve)
+        assert.is_nil(correction.MainCurve)
+    end)
+
+    it("rejects bad points before writing", function()
+        local photo = curvePhoto()
+        local _, Handler = setup({ photos = { photo } })
+        assert.has_error(function() Handler.setMaskCurves({ photo_id = "1", mask_id = "curve-1", points = {} }) end,
+            "points must contain at least one [x, y] pair")
+        assert.has_error(function()
+            Handler.setMaskCurves({ photo_id = "1", mask_id = "curve-1", points = { { 10, 10 }, { 5, 5 } } })
+        end, "points x must be strictly increasing")
+        assert.has_error(function()
+            Handler.setMaskCurves({ photo_id = "1", mask_id = "curve-1", points = { { 10, 300 } } })
+        end, "points[1] must be within 0..255")
+        assert.has_error(function()
+            Handler.setMaskCurves({ photo_id = "1", mask_id = "ghost", points = { { 10, 10 } } })
+        end, "No mask with id ghost on this photo (check list_masks)")
+    end)
+end)
+
+describe("HandlerLocalAdjustments.editMaskPointColors", function()
+    local function pointColorPhoto()
+        local existing = sampleCorrection()
+        existing.CorrectionMasks[1] = {
+            What = "Mask/RangeMask", MaskID = "range-1", MaskValue = 1, MaskInverted = false,
+            CorrectionRangeMask = {
+                Type = 1, PointModels = { "0.5 0.5 0.8 0.4 0.3 0" },
+                SampleType = 0, Version = 4, ColorAmount = 0.1, Invert = false,
+            },
+        }
+        return makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { existing } },
+        })
+    end
+
+    it("sets the amount, the inversion and the sample points", function()
+        local photo = pointColorPhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.editMaskPointColors({
+            photo_id = "1", mask_id = "range-1",
+            color_amount = 0.4, invert = true,
+            point_models = { "0.2 0.3 0.5 0.6 0.7 0", "0.8 0.9 0.1 0.2 0.3 0" },
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(0.4, r.color_amount)
+        assert.is_true(r.invert)
+        assert.are.equal(2, #r.point_models)
+        local range = photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].CorrectionRangeMask
+        assert.are.equal(0.4, range.ColorAmount)
+        assert.is_true(range.Invert)
+    end)
+
+    it("clears the sample points with an empty list", function()
+        local photo = pointColorPhoto()
+        local _, Handler = setup({ photos = { photo } })
+        Handler.editMaskPointColors({ photo_id = "1", mask_id = "range-1", point_models = {} })
+        local range = photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].CorrectionRangeMask
+        assert.are.equal(0, #range.PointModels)
+    end)
+
+    it("rejects a non color-range mask and malformed input", function()
+        local existing = sampleCorrection()
+        existing.CorrectionMasks[1].MaskID = "grad-1"
+        local photo = makePhoto({ id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { existing } } })
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.has_error(function()
+            Handler.editMaskPointColors({ photo_id = "1", mask_id = "grad-1", color_amount = 0.2 })
+        end, "Mask grad-1 is not a color range mask on this photo (check list_masks)")
+        assert.has_error(function()
+            Handler.editMaskPointColors({ photo_id = "1", mask_id = "grad-1" })
+        end, "give at least one of color_amount, invert or point_models")
+        assert.has_error(function()
+            Handler.editMaskPointColors({ photo_id = "1", mask_id = "grad-1", color_amount = 2 })
+        end, "color_amount must be a number between 0 and 1")
+        assert.has_error(function()
+            Handler.editMaskPointColors({ photo_id = "1", mask_id = "grad-1", point_models = { "1 2 3" } })
+        end, "point_models[1] must contain exactly 6 numbers")
+    end)
+end)
+
 describe("HandlerLocalAdjustments.combineMask", function()
     local function twoMaskPhoto()
         local base = sampleCorrection()

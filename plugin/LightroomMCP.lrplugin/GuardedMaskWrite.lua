@@ -153,9 +153,14 @@ local function validateRange(range, where, problems)
         for name, expected in pairs(typeFields) do known[name] = expected end
     end
     checkFields(range, known, where, problems)
-    if range.Type == RANGE_TYPE_COLOR and type(range.PointModels) == "table"
-        and #range.PointModels ~= 1 then
-        addProblem(problems, where .. ": a color range needs exactly one PointModels entry")
+    if range.Type == RANGE_TYPE_COLOR and type(range.PointModels) == "table" then
+        -- A color range can hold several sample points (each is a string of
+        -- numbers); requiring exactly one rejected real multi-point masks.
+        for index, entry in ipairs(range.PointModels) do
+            if type(entry) ~= "string" then
+                addProblem(problems, where .. ": PointModels[" .. index .. "] must be a string")
+            end
+        end
     end
 end
 

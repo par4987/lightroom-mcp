@@ -377,6 +377,14 @@
     {
       "name": "combine_mask",
       "description": "Add, subtract or intersect one mask into another."
+    },
+    {
+      "name": "set_mask_curves",
+      "description": "Set a local tone curve on a mask."
+    },
+    {
+      "name": "edit_mask_point_colors",
+      "description": "Edit a color range (point color) mask."
     }
   ],
   "user_config": {

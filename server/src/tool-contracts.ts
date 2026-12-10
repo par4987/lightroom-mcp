@@ -326,6 +326,8 @@ const MUTATING_TOOLS = [
   "create_mask_batch",
   "add_brush_strokes",
   "combine_mask",
+  "set_mask_curves",
+  "edit_mask_point_colors",
 ] as const;
 
 /**
@@ -1524,6 +1526,52 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       anyOf: [{ required: ["mask_id"] }, { required: ["remove_all"] }],
       // A specific mask and remove_all are alternatives.
       not: { required: ["mask_id", "remove_all"] },
+    },
+  },
+  {
+    name: "set_mask_curves",
+    luaHandler: "HandlerLocalAdjustments.setMaskCurves",
+    description:
+      "Set a local tone curve on a mask (from list_masks): channel main/red/green/blue, points [x, y] in 0-255 with strictly increasing x; missing (0,0)/(255,255) endpoints are added. Goes through the guarded mask writer and returns what Lightroom stored.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_id: { type: "string", minLength: 1, description: "Mask id from list_masks" },
+        channel: { type: "string", enum: ["main", "red", "green", "blue"], description: "Curve channel (default main)" },
+        points: {
+          type: "array",
+          minItems: 1,
+          maxItems: 16,
+          items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: 0, maximum: 255 } },
+          description: "Curve points as [x, y] pairs",
+        },
+      },
+      required: ["photo_id", "mask_id", "points"],
+    },
+  },
+  {
+    name: "edit_mask_point_colors",
+    luaHandler: "HandlerLocalAdjustments.editMaskPointColors",
+    description:
+      "Edit a color range (point color) mask: color_amount (0-1), invert, and/or point_models (the strings Lightroom stores, 'x y r g b t'; replaces the list, [] clears). Verified through the guarded mask writer.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_id: { type: "string", minLength: 1, description: "Color range mask id from list_masks" },
+        color_amount: { type: "number", minimum: 0, maximum: 1 },
+        invert: { type: "boolean" },
+        point_models: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          description: "Replacement sample points, each a string of 6 numbers",
+        },
+      },
+      required: ["photo_id", "mask_id"],
+      anyOf: [{ required: ["color_amount"] }, { required: ["invert"] }, { required: ["point_models"] }],
     },
   },
   {
