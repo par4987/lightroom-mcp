@@ -2331,12 +2331,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "reset_develop",
     luaHandler: "HandlerDevelop.resetDevelop",
     description:
-      "Reset a photo's develop settings: scope='all' (like the Reset button), scope='tools' (reset crop/transforms/spot_removal/redeye/healing/masking/gradient/circular_gradient/brushing individually), or scope='params' (reset specific parameters by name). Drives the Develop module; reports a before/after slider diff so you can see what actually changed.",
+      "Reset a photo's develop settings: scope='all' (like the Reset button), scope='tools' (reset crop/transforms/spot_removal/redeye/healing/masking/gradient/circular_gradient/brushing individually), or scope='params' (reset specific parameters by name). Drives the Develop module; reports a before/after slider diff so you can see what actually changed. Pass photo_ids (up to 100) to reset many photos in one call: one result per photo, a failure does not stop the rest, and at the 240 s deadline the untouched tail comes back as remaining_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
+        photo_ids: photoIdArray("Batch: photo IDs or file paths (up to 100)"),
         scope: {
           type: "string",
           enum: ["all", "tools", "params"],
@@ -2370,7 +2371,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description: "Parameter names to reset when scope='params' (same names set_develop_settings accepts)",
         },
       },
-      required: ["photo_id"],
+      // One photo or a batch, never both.
+      oneOf: [{ required: ["photo_id"] }, { required: ["photo_ids"] }],
       // tools/params arrays are required by their scope.
       allOf: [
         {

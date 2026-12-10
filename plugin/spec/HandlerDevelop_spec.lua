@@ -1469,6 +1469,47 @@ describe("HandlerDevelop.resetDevelop", function()
         assert.are.same({ "Exposure2012", "Contrast2012" }, paramsReset)
     end)
 
+    it("resets several photos in one batch call", function()
+        local controller = resetController()
+        local resetCount = 0
+        controller.resetAllDevelopAdjustments = function() resetCount = resetCount + 1 end
+        local p1 = photoWithSettings()
+        local p2 = helper.fakePhoto({ id = "915", path = "/b.jpg", developSettings = { Exposure2012 = 1 } })
+        local _, Handler = setup({ photos = { p1, p2 }, controller = controller })
+
+        local r = Handler.resetDevelop({ photo_ids = { "914", "915" } })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.requested)
+        assert.are.equal(2, r.reset)
+        assert.are.equal(0, r.failed)
+        assert.is_true(r.complete)
+        assert.are.equal(2, resetCount)
+    end)
+
+    it("isolates a failing photo in a batch and validates its size", function()
+        local controller = resetController()
+        local seen = 0
+        controller.resetAllDevelopAdjustments = function()
+            seen = seen + 1
+            if seen == 1 then error("cannot reset this one") end
+        end
+        local p1 = photoWithSettings()
+        local p2 = helper.fakePhoto({ id = "915", path = "/b.jpg" })
+        local _, Handler = setup({ photos = { p1, p2 }, controller = controller })
+
+        local r = Handler.resetDevelop({ photo_ids = { "914", "915" } })
+
+        assert.is_false(r.success)
+        assert.are.equal(1, r.reset)
+        assert.are.equal(1, r.failed)
+        assert.is_false(r.results[1].success)
+        assert.is_not_nil(r.results[1].error)
+
+        assert.has_error(function() Handler.resetDevelop({ photo_ids = {} }) end,
+            "photo_ids must contain 1 to 100 photo IDs")
+    end)
+
     it("reports per-reset errors honestly", function()
         local controller = resetController()
         controller.resetCrop = function() error("no crop to reset") end

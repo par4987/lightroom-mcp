@@ -26,9 +26,9 @@ Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de t
 | --- | --- |
 | Herramientas en nuestro fork | **88** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **58** |
-| Solo en nuestro fork | **30** |
-| Solo en upstream | **14** |
+| Compartidas (mismo nombre) | **56** |
+| Solo en nuestro fork | **32** |
+| Solo en upstream | **16** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -151,11 +151,33 @@ Con esto quedan **19 entradas del upstream**, casi todas variantes de nombre de 
 
 **Decimosexto lote (2026-12-10, 88 herramientas):** `set_mask_curves` y `edit_mask_point_colors`, portadas a partir de dos muestras dibujadas a mano por el usuario. La curva local se guarda como pares de STRINGS (`MainCurve = { "0,0", "95,130", "255,255" }`, y `RedCurve`/`GreenCurve`/`BlueCurve` por canal); el point color es `CorrectionRangeMask = { Type = 1, PointModels = { "x y r g b t" }, SampleType, Version, ColorAmount, Invert }`. Ambas escriben por `GuardedMaskWrite`. Validado en vivo sobre una copia virtual: curva escrita y verificada (`0,0 / 64,80 / 255,255`) y edición de point color (`ColorAmount`, `Invert`, puntos intactos). De paso, el guard dejó de exigir exactamente un `PointModels` para rangos de color: Lightroom permite varios puntos de muestra.
 
+## Auditoría de cobertura de las 16 entradas restantes (2026-12-10)
+
+| Upstream | Nuestro equivalente | Veredicto |
+| --- | --- | --- |
+| `set_metadata` | `batch_metadata` + `set_location` (+ accesibilidad en lectura) | **Parcial**: faltan campos de escritura (`rights_usage_terms`, `creator_url`, `copyright_info_url`, `alt_text`, `extended_description`); además 16.0.1 rechaza el texto IPTC. |
+| `set_rating_and_flag` | `set_rating` + `set_flags` | **Cubierto** (dos llamadas). |
+| `remove_photos_from_catalog` | `remove_from_catalog` | **Cubierto**; faltan el dedupe y el rechazo del path compartido entre master y copia. |
+| `list_export_presets` | — | **Falta**: exige parsear los archivos de presets de exportación. |
+| `get_lens_blur` / `set_lens_blur` | — | **Bloqueado**: el controlador no activa Lens Blur en esta instalación (se probó y se revirtió). |
+| `create_develop_snapshot` | `create_snapshot` (`replace` + id devuelto) | **Cubierto**. |
+| `apply_auto_adjustments` | `apply_auto` (ya acepta `photo_ids`) | **Cubierto**. |
+| `reset_develop_adjustments` | `reset_develop` | **Cubierto** desde este lote: acepta `photo_ids` (hasta 100), con resultados por foto y deadline. Validado en vivo con 2 copias virtuales. |
+| `apply_denoise` | `ai_denoise` | **Parcial**: una foto por llamada (la vía nativa maneja menús de la UI). |
+| `list_spots` | `get_spots` (incluye `RetouchAreas`) | **Cubierto**, con más datos. |
+| `create_gradient_mask` | `add_local_adjustment` + `update_gradient_mask` + `combine_mask` | **Cubierto**. |
+| `create_brush_mask` | `add_local_adjustment` (`mask_type: brush`) + `add_brush_strokes` | **Cubierto**. |
+| `create_range_mask` | `add_range_mask` + `combine_mask` | **Cubierto**. |
+| `get_mask` | `list_masks` + `read_local_adjustments` + `get_develop_settings` | **Cubierto** (repartido en tres lecturas). |
+| `create_mask` | `add_ai_mask` | **Cubierto**. |
+
+Resumen: 11 cubiertas, 3 parciales y 2 bloqueadas. Lo pendiente de valor real es el lote de `ai_denoise`, `list_export_presets` y los campos extra de `set_metadata`.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **545 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **547 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

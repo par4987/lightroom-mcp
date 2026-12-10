@@ -1810,7 +1810,12 @@ local function switchToDevelopAndSelectPhoto(catalog, photo)
     LrTasks.sleep(AUTO_SETTLE_BETWEEN_PHOTOS_S)
 end
 
+local resetDevelopBatch
+
 function DevelopHandler.resetDevelop(args)
+    if args.photo_ids ~= nil then
+        return resetDevelopBatch(args)
+    end
     if args.photo_id == nil or args.photo_id == "" then
         error("photo_id is required")
     end
@@ -1940,6 +1945,62 @@ function DevelopHandler.resetDevelop(args)
         result.note = "No slider changed — the settings may already be at defaults."
     end
     return result
+end
+
+-- The same per-photo reset for up to 100 photos, one result each, bounded by
+-- a deadline. A photo that fails does not stop the rest; the caller gets the
+-- untouched tail back as remaining_ids.
+local RESET_BATCH_MAX = 100
+local RESET_BATCH_DEADLINE_S = 240
+
+resetDevelopBatch = function(args)
+    local ids = args.photo_ids
+    if type(ids) ~= "table" or #ids == 0 or #ids > RESET_BATCH_MAX then
+        error("photo_ids must contain 1 to " .. RESET_BATCH_MAX .. " photo IDs")
+    end
+    local shared = {}
+    for key, value in pairs(args) do
+        if key ~= "photo_ids" then shared[key] = value end
+    end
+
+    local deadline = os.time() + RESET_BATCH_DEADLINE_S
+    local results, remaining, reset, failed = {}, {}, 0, 0
+    for index, id in ipairs(ids) do
+        if os.time() >= deadline then
+            for rest = index, #ids do remaining[#remaining + 1] = ids[rest] end
+            break
+        end
+        local callArgs = {}
+        for key, value in pairs(shared) do callArgs[key] = value end
+        callArgs.photo_id = id
+        local ok, result = LrTasks.pcall(function()
+            return DevelopHandler.resetDevelop(callArgs)
+        end)
+        if ok and result.success then
+            reset = reset + 1
+            results[#results + 1] = { photo_id = id, success = true, changed = result.changed }
+        else
+            failed = failed + 1
+            results[#results + 1] = {
+                photo_id = id,
+                success = false,
+                error = ok and (result.errors ~= nil and "some reset commands failed" or result.message)
+                    or tostring(result),
+            }
+        end
+    end
+
+    Log.info(string.format("resetDevelopBatch: %d reset, %d failed, %d remaining",
+        reset, failed, #remaining))
+    return {
+        success = failed == 0,
+        requested = #ids,
+        reset = reset,
+        failed = failed,
+        results = results,
+        complete = #remaining == 0,
+        remaining_ids = remaining,
+    }
 end
 
 -- =====================================================================
