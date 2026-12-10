@@ -54,7 +54,14 @@ local function setup(opts)
         },
         LrFileUtils = {
             createAllDirectories = function(path) table.insert(createdDirs, path) end,
-            directoryEntries = function(_) return directoryContents end,
+            -- The real SDK returns an ITERATOR, not a table.
+            directoryEntries = function(_)
+                local index = 0
+                return function()
+                    index = index + 1
+                    return directoryContents[index]
+                end
+            end,
             delete = function() end,
         },
     })

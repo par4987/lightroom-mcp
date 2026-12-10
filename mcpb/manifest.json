@@ -359,6 +359,10 @@
       "description": "Write metadata of many photos to one JSON file."
     },
     {
+      "name": "list_export_presets",
+      "description": "List the export presets saved on disk."
+    },
+    {
       "name": "get_photo_previews",
       "description": "Render and attach previews for several photos at once."
     },

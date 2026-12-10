@@ -251,6 +251,7 @@ const READ_ONLY_TOOLS = [
   "get_folder_photos",
   "get_photo_previews",
   "get_smart_collection",
+  "list_export_presets",
 ] as const;
 
 /**
@@ -1255,6 +1256,19 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         confirm: { type: "boolean", const: true, description: "Accept deleting this spot" },
       },
       required: ["photo_id", "index", "confirm"],
+    },
+  },
+  {
+    name: "list_export_presets",
+    luaHandler: "HandlerExport.listExportPresets",
+    description:
+      "List the export presets saved on disk (not Lightroom's built-ins) with folder, file, id, format, quality, size, file naming and destination. usable is true only for hard-drive exports; the others carry unusable_reason. Read-only; the preset files are parsed as text, never executed.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        folder: { type: "string", minLength: 1, description: "Only this preset folder" },
+      },
     },
   },
   {

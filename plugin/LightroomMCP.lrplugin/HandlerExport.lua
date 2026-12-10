@@ -4,6 +4,7 @@ local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
 
 local JSON = require 'JSON'
+local ExportPresets = require 'ExportPresets'
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
 
@@ -170,6 +171,31 @@ function ExportHandler.exportPhotos(args)
         result.message = result.message .. string.format(" with watermark '%s'", args.watermark)
     end
 
+    return result
+end
+
+-- =====================================================================
+-- list_export_presets -- what is saved on disk, so a preset name can be
+-- explained (and so a failed export lookup is diagnosable)
+-- =====================================================================
+
+function ExportHandler.listExportPresets(args)
+    args = args or {}
+    if args.folder ~= nil and (type(args.folder) ~= "string" or args.folder:match("^%s*$")) then
+        error("folder must be a non-empty string")
+    end
+    local presets, diagnostics = ExportPresets.list(args.folder)
+    Log.info(string.format("listExportPresets: %d preset(s), root=%s, files=%s",
+        #presets, tostring(diagnostics and diagnostics.root),
+        tostring(diagnostics and diagnostics.files)))
+    local result = {
+        presets = presets,
+        count = #presets,
+    }
+    if #presets == 0 then
+        result.diagnostics = diagnostics
+        result.message = "No export preset was listed; the diagnostics show where the plug-in looked."
+    end
     return result
 end
 

@@ -145,13 +145,18 @@ end
 -- preview_<id>_<size>px_<timestamp>.jpg; extracting the timestamp keeps
 -- the sort stable across ids/sizes. Best-effort, never fatal.
 local function pruneOldPreviews(dir)
-    -- directoryEntries is the Lightroom SDK API: returns an array of file
-    -- names in `dir`. (directoryContents does not exist in the SDK and used
-    -- to crash the handler AFTER a successful preview write.)
-    local ok, entries = pcall(function() return LrFileUtils.directoryEntries(dir) end)
-    if not ok or type(entries) ~= "table" then return end
+    -- directoryEntries returns an ITERATOR (not an array, as this code used
+    -- to assume -- which is why pruning never ran). Its handle stays open
+    -- until the loop ends, so the names are collected first.
+    local names = {}
+    local ok = pcall(function()
+        for name in LrFileUtils.directoryEntries(dir) do
+            names[#names + 1] = name
+        end
+    end)
+    if not ok then return end
     local stamped = {}
-    for _, name in ipairs(entries) do
+    for _, name in ipairs(names) do
         local ts = name:match("^" .. FILE_PREFIX .. ".-(%d+)%.jpg$")
         if ts then table.insert(stamped, { name = name, ts = ts }) end
     end
