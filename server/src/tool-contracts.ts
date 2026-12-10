@@ -1276,7 +1276,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "add_local_adjustment",
     luaHandler: "HandlerLocalAdjustments.addLocalAdjustment",
     description:
-      "Add a local adjustment with a linear (gradient) or radial mask. Linear geometry: center_x/center_y (0..1), angle in degrees (0 = effect grows upward, 90 = to the right), span (0.02-2, default 0.6). Radial geometry: center_x/center_y, radius_x/radius_y (or radius for both, 0.01-1, default 0.3), feather (0-100, default 50), invert (mask outside the ellipse). Sliders use global Develop units: exposure in EV (-5..5), the rest -100..100. Appends to existing masks without touching them; verifies by reading back.",
+      "Add a local adjustment with a linear (gradient), radial or brush mask. Linear geometry: center_x/center_y (0..1), angle in degrees (0 = effect grows upward, 90 = to the right), span (0.02-2, default 0.6). Radial geometry: center_x/center_y, radius_x/radius_y (or radius for both, 0.01-1, default 0.3), feather (0-100, default 50), invert (mask outside the ellipse). Brush: dabs = [{x, y}, ...] points to paint, optional radius. Sliders use global Develop units: exposure in EV (-5..5), the rest -100..100. Appends to existing masks without touching them; verifies by reading back through the guarded mask writer.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1289,12 +1289,27 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description:
             "Name shown for the mask in Lightroom's Masks panel. Defaults to 'Radial gradient N' / 'Linear gradient N'. Lightroom does NOT name a mask that arrives without one — it appears blank — so give it something meaningful ('People', 'Sky') when the photo will get more than one.",
         },
-        mask_type: { type: "string", enum: ["linear", "radial"], description: "Mask shape" },
+        mask_type: { type: "string", enum: ["linear", "radial", "brush"], description: "Mask shape ('brush' needs dabs)" },
+        dabs: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2000,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              x: { type: "number", minimum: 0, maximum: 1 },
+              y: { type: "number", minimum: 0, maximum: 1 },
+            },
+            required: ["x", "y"],
+          },
+          description: "Brush: points to paint, in order (normalized 0..1)",
+        },
         center_x: { type: "number", minimum: 0, maximum: 1, description: "Center X (normalized 0..1, default 0.5)" },
         center_y: { type: "number", minimum: 0, maximum: 1, description: "Center Y (normalized 0..1, default 0.5)" },
         angle: { type: "number", minimum: -360, maximum: 360, description: "Linear: rotation degrees (0 = up)" },
         span: { type: "number", minimum: 0.02, maximum: 2, description: "Linear: total gradient length (default 0.6)" },
-        radius: { type: "number", minimum: 0.01, maximum: 1, description: "Radial: radius (default 0.3)" },
+        radius: { type: "number", minimum: 0.01, maximum: 1, description: "Radial: radius (default 0.3); brush: stroke radius" },
         radius_x: { type: "number", minimum: 0.01, maximum: 1, description: "Radial: horizontal radius" },
         radius_y: { type: "number", minimum: 0.01, maximum: 1, description: "Radial: vertical radius" },
         feather: { type: "number", minimum: 0, maximum: 100, description: "Radial: edge feather (default 50)" },
@@ -1572,7 +1587,22 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_ids: { ...photoIdArray("Array of photo IDs or file paths"), maxItems: 20 },
-        mask_type: { type: "string", enum: ["linear", "radial"], description: "Mask shape" },
+        mask_type: { type: "string", enum: ["linear", "radial", "brush"], description: "Mask shape ('brush' needs dabs)" },
+        dabs: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2000,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              x: { type: "number", minimum: 0, maximum: 1 },
+              y: { type: "number", minimum: 0, maximum: 1 },
+            },
+            required: ["x", "y"],
+          },
+          description: "Brush: points to paint, in order (normalized 0..1)",
+        },
         center_x: { type: "number", minimum: 0, maximum: 1 },
         center_y: { type: "number", minimum: 0, maximum: 1 },
         angle: { type: "number", minimum: -360, maximum: 360 },

@@ -24,7 +24,7 @@
 | `ai_denoise` | **Reducción de ruido por IA híbrida**: dispara el *AI Denoise nativo* de Adobe (Foto ▸ Mejorar) automatizando el menú por teclado, verifica que aparezca el DNG nuevo y — si algo falla — aplica automáticamente una reducción manual inteligente según el ISO. Siempre informa qué método usó (`native` o `manual_fallback`). |
 | `set_noise_reduction` | Sliders manuales de reducción de ruido y nitidez (LuminanceSmoothing, ColorNoiseReduction, detalle, máscaras de borde…). |
 | `get_spots` / `add_spots` / `clear_spots` | **Eliminación de manchas** completa: leer, agregar (heal/clone con coordenadas normalizadas) y borrar spots, con verificación de escritura. |
-| `add_local_adjustment` | **Máscaras locales** lineales (gradiente) o radiales con exposición, contraste, sombras/luces, saturación, temperatura y más, en unidades del módulo Revelar. |
+| `add_local_adjustment` | **Máscaras locales** lineales (gradiente), radiales o de **pincel** (`mask_type: "brush"` con `dabs`) con exposición, contraste, sombras/luces, saturación, temperatura y más, en unidades del módulo Revelar. |
 | `read_local_adjustments` | Inspecciona las máscaras existentes (incluidas las de IA: sujeto, cielo, fondo…). |
 | `set_flags` | Banderas pick / reject / ninguna para organizar descartes en lote. |
 | `set_white_balance` | Balance de blanco por preset (As Shot, Auto, Daylight…) o Kelvin + matiz exactos. |

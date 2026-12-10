@@ -166,8 +166,41 @@ local MASK_DEFAULTS = {
 -- ("Máscara 1" twice, from cloning a template verbatim) for no names at all.
 -- So every mask gets one, and the caller can supply a meaningful one.
 local function defaultName(maskType, index)
-    local label = (maskType == "linear") and "Linear gradient" or "Radial gradient"
+    local label
+    if maskType == "linear" then label = "Linear gradient"
+    elseif maskType == "radial" then label = "Radial gradient"
+    else label = "Brush" end
     return label .. " " .. tostring(index)
+end
+
+local MAX_BRUSH_DABS = 2000
+
+-- Brush dabs are strings "d x y" with normalized coordinates, as Lightroom
+-- 16.x stores them inside Mask/Paint. Shared by add_local_adjustment
+-- (mask_type brush) and add_brush_strokes.
+local function validateBrushDabs(dabs)
+    if type(dabs) ~= "table" or #dabs == 0 or #dabs > MAX_BRUSH_DABS then
+        error("dabs must contain between 1 and " .. MAX_BRUSH_DABS .. " points")
+    end
+    local formatted = {}
+    for i, point in ipairs(dabs) do
+        if type(point) ~= "table"
+            or type(point.x) ~= "number" or type(point.y) ~= "number"
+            or point.x ~= point.x or point.y ~= point.y
+            or point.x < 0 or point.x > 1 or point.y < 0 or point.y > 1 then
+            error("dabs[" .. i .. "] must be { x, y } with both numbers between 0 and 1")
+        end
+        formatted[#formatted + 1] = string.format("d %.6f %.6f", point.x, point.y)
+    end
+    return formatted
+end
+
+local function requireBrushRadius(value)
+    if value == nil then return nil end
+    if type(value) ~= "number" or value <= 0 or value > 1 then
+        error("radius must be a number greater than 0 and at most 1")
+    end
+    return value
 end
 
 local function newUuid()
@@ -312,6 +345,49 @@ function LocalAdjustmentsHandler.readLocalAdjustments(args)
     }
 end
 
+-- A brush is an aggregate holding one or more Mask/Paint children (measured
+-- on a hand-drawn sample in LrC 16.0.1). Existing brushes on the photo are
+-- used as templates so the per-version fields Lightroom requires travel with
+-- the new one; the dabs and identifiers are always the new ones.
+local AGGREGATE_MASK = "Mask/Aggregate"
+local PAINT_MASK = "Mask/Paint"
+
+local function brushMaskEntry(corrections, args)
+    local templateAggregate, templatePaint
+    for _, correction in ipairs(corrections) do
+        for _, mask in ipairs(correction.CorrectionMasks or {}) do
+            if mask.What == AGGREGATE_MASK and not templateAggregate then templateAggregate = mask end
+            if mask.What == PAINT_MASK and not templatePaint then templatePaint = mask end
+            for _, child in ipairs(mask.Masks or {}) do
+                if child.What == PAINT_MASK and not templatePaint then templatePaint = child end
+            end
+        end
+    end
+
+    local paint
+    if templatePaint then paint = deepCopy(templatePaint)
+    else paint = { What = PAINT_MASK, Flow = 1, CenterWeight = 0 } end
+    paint.What = PAINT_MASK
+    paint.MaskValue = 1
+    paint.MaskInverted = false
+    paint.MaskID = newUuid()
+    paint.MaskSyncID = newSyncId()
+    paint.Dabs = validateBrushDabs(args.dabs)
+    paint.Radius = requireBrushRadius(args.radius) or paint.Radius or 0.05
+
+    local aggregate
+    if templateAggregate then aggregate = deepCopy(templateAggregate)
+    else aggregate = { What = AGGREGATE_MASK, MaskBlendMode = 0 } end
+    aggregate.What = AGGREGATE_MASK
+    aggregate.MaskValue = 1
+    aggregate.MaskInverted = false
+    aggregate.MaskBlendMode = aggregate.MaskBlendMode or 0
+    aggregate.MaskID = newUuid()
+    aggregate.MaskSyncID = newSyncId()
+    aggregate.Masks = { paint }
+    return aggregate
+end
+
 function LocalAdjustmentsHandler.addLocalAdjustment(args)
     args = args or {}
     if args.photo_id == nil or args.photo_id == "" then
@@ -319,8 +395,8 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
     end
 
     local maskType = args.mask_type
-    if maskType ~= "linear" and maskType ~= "radial" then
-        error("mask_type must be 'linear' or 'radial'")
+    if maskType ~= "linear" and maskType ~= "radial" and maskType ~= "brush" then
+        error("mask_type must be 'linear', 'radial' or 'brush'")
     end
 
     if not hasAnySlider(args) then
@@ -335,7 +411,10 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
     -- Captured before the insert below mutates `corrections` in place.
     local beforeMasks = countMasks(corrections)
 
-    local maskWhat = (maskType == "linear") and LINEAR_MASK or RADIAL_MASK
+    local maskWhat
+    if maskType == "linear" then maskWhat = LINEAR_MASK
+    elseif maskType == "radial" then maskWhat = RADIAL_MASK
+    else maskWhat = AGGREGATE_MASK end
     local flow = clampRange(tonumber(args.flow) or 1, 0, 1)
 
     -- Build on a template cloned from an existing correction of the same mask
@@ -407,9 +486,10 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
 
     applyLocalSliders(correction, args)
 
-    local geometry = (maskType == "linear")
-        and linearMaskGeometry(args)
-        or radialMaskGeometry(args)
+    local geometry
+    if maskType == "linear" then geometry = linearMaskGeometry(args)
+    elseif maskType == "radial" then geometry = radialMaskGeometry(args)
+    else geometry = {} end
 
     -- Lightroom recomputes these from the mask (a clone's inherited values were
     -- observed being replaced by the new centre), but every correction it
@@ -421,7 +501,9 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
     -- this Lightroom version requires come along even if we do not know what
     -- they are. Only geometry and identity are overwritten.
     local maskEntry
-    if templateMask then
+    if maskType == "brush" then
+        maskEntry = brushMaskEntry(corrections, args)
+    elseif templateMask then
         maskEntry = deepCopy(templateMask)
     else
         maskEntry = {}
@@ -438,8 +520,12 @@ function LocalAdjustmentsHandler.addLocalAdjustment(args)
     end
     maskEntry.What = maskWhat
     maskEntry.MaskValue = flow
-    maskEntry.MaskID = newUuid()
-    maskEntry.MaskSyncID = newSyncId()
+    if maskType ~= "brush" then
+        -- The brush aggregate got its own identifiers in brushMaskEntry; the
+        -- paint child inside must not be overwritten here.
+        maskEntry.MaskID = newUuid()
+        maskEntry.MaskSyncID = newSyncId()
+    end
     maskEntry.MaskName = args.name or defaultName(maskType, beforeMasks + 1)
     for k, v in pairs(geometry) do
         maskEntry[k] = v
@@ -848,8 +934,6 @@ function LocalAdjustmentsHandler.createMaskBatch(args)
     }
 end
 
-local MAX_BRUSH_DABS = 2000
-
 -- Adds dabs to an EXISTING brush mask (Mask/Paint inside an aggregate), the
 -- structure Lightroom 16.x stores: each dab is the string "d x y" with
 -- normalized coordinates, and the mask keeps a single Radius/Flow for the
@@ -864,24 +948,8 @@ function LocalAdjustmentsHandler.addBrushStrokes(args)
     if args.mask_id == nil or args.mask_id == "" then
         error("mask_id is required (a Mask/Paint id from list_masks fields='full')")
     end
-    local points = args.dabs
-    if type(points) ~= "table" or #points == 0 or #points > MAX_BRUSH_DABS then
-        error("dabs must contain between 1 and " .. MAX_BRUSH_DABS .. " points")
-    end
-    local formatted = {}
-    for i, point in ipairs(points) do
-        if type(point) ~= "table"
-            or type(point.x) ~= "number" or type(point.y) ~= "number"
-            or point.x ~= point.x or point.y ~= point.y
-            or point.x < 0 or point.x > 1 or point.y < 0 or point.y > 1 then
-            error("dabs[" .. i .. "] must be { x, y } with both numbers between 0 and 1")
-        end
-        formatted[#formatted + 1] = string.format("d %.6f %.6f", point.x, point.y)
-    end
-    if args.radius ~= nil and (type(args.radius) ~= "number"
-        or args.radius <= 0 or args.radius > 1) then
-        error("radius must be a number greater than 0 and at most 1")
-    end
+    local formatted = validateBrushDabs(args.dabs)
+    requireBrushRadius(args.radius)
 
     local catalog = LrApplication.activeCatalog()
     local photo = resolveOnePhoto(catalog, args.photo_id)

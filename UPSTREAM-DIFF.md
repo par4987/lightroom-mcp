@@ -141,6 +141,8 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 Con esto quedan **19 entradas del upstream**, casi todas variantes de nombre de herramientas nuestras o `combine_mask`/`set_mask_curves`/`edit_mask_point_colors`/`list_export_presets`.
 
+**Duodécimo lote (2026-12-09, sin herramientas nuevas):** `add_local_adjustment` acepta `mask_type: "brush"` con `dabs` y `radius`, así que también funciona a través de `create_mask_batch`. Se valida en vivo en dos copias virtuales: con un pincel existente como template (2 máscaras) y sin template, armando el `Mask/Aggregate` + `Mask/Paint` desde cero (1 máscara) -- Lightroom 16.0.1 aceptó ambas y el guard las verificó tras recomputo. La estructura se aprendió de una muestra dibujada a mano: el aggregate contiene uno o más `Mask/Paint` con `Dabs` = `"d x y"`, `Radius`, `Flow` y `CenterWeight`.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs

@@ -694,6 +694,70 @@ describe("HandlerLocalAdjustments.setMaskAdjustments", function()
     end)
 end)
 
+describe("HandlerLocalAdjustments brush masks", function()
+    it("creates an aggregate with one paint child carrying the dabs", function()
+        local photo = makePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.addLocalAdjustment({
+            photo_id = "1", mask_type = "brush",
+            dabs = { { x = 0.2, y = 0.3 }, { x = 0.21, y = 0.31 } },
+            radius = 0.06,
+            exposure = 0.5,
+        })
+
+        assert.is_true(r.applied)
+        local aggregate = photo.getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1]
+        assert.are.equal("Mask/Aggregate", aggregate.What)
+        assert.are.equal(1, #aggregate.Masks)
+        local paint = aggregate.Masks[1]
+        assert.are.equal("Mask/Paint", paint.What)
+        assert.are.equal(2, #paint.Dabs)
+        assert.are.equal("d 0.200000 0.300000", paint.Dabs[1])
+        assert.are.equal(0.06, paint.Radius)
+    end)
+
+    it("requires dabs for a brush", function()
+        local photo = makePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler = setup({ photos = { photo } })
+        assert.has_error(function()
+            Handler.addLocalAdjustment({ photo_id = "1", mask_type = "brush", exposure = 0.5 })
+        end, "dabs must contain between 1 and 2000 points")
+    end)
+
+    it("clones an existing brush's structure with new identifiers", function()
+        local existing = {
+            What = "Correction", CorrectionID = "c0", CorrectionActive = true, CorrectionAmount = 1,
+            CorrectionMasks = {
+                {
+                    What = "Mask/Aggregate", MaskID = "agg0", MaskSyncID = "s0", MaskBlendMode = 0,
+                    CustomField = "keep",
+                    Masks = {
+                        {
+                            What = "Mask/Paint", MaskID = "p0", MaskSyncID = "ps0",
+                            Flow = 1, CenterWeight = 0, Radius = 0.04,
+                            Dabs = { "d 0.1 0.1" }, CustomPaintField = "keep",
+                        },
+                    },
+                },
+            },
+        }
+        local photo = makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { existing } },
+        })
+        local _, Handler = setup({ photos = { photo } })
+
+        Handler.addLocalAdjustment({ photo_id = "1", mask_type = "brush", dabs = { { x = 0.5, y = 0.5 } }, exposure = 0.2 })
+
+        local aggregate = photo.getDevelopSettings().MaskGroupBasedCorrections[2].CorrectionMasks[1]
+        assert.are.equal("keep", aggregate.CustomField)
+        assert.are.equal("keep", aggregate.Masks[1].CustomPaintField)
+        assert.is_true(aggregate.Masks[1].MaskID ~= "p0")
+        assert.are.equal(1, #aggregate.Masks[1].Dabs)
+    end)
+end)
+
 describe("HandlerLocalAdjustments mask fields by type", function()
     it("does not put radial-only fields on a linear mask", function()
         -- Lightroom drops them from a linear gradient; the guard then reports
