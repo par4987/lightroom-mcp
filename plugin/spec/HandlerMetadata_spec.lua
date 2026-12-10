@@ -225,6 +225,40 @@ describe("HandlerMetadata.getPhotoMetadata", function()
     end)
 end)
 
+describe("HandlerMetadata accessibility", function()
+    it("returns the accessibility text when Lightroom supports it", function()
+        local photo = helper.fakePhoto({
+            id = "42", fileName = "f.jpg",
+            altTextAccessibility = "A dog on a beach",
+            extDescrAccessibility = "A brown dog running on the sand at sunset.",
+        })
+        local _, Handler = setup({ photo })
+
+        local r = Handler.getPhotoMetadata({ photo_id = "42" })
+
+        assert.are.equal("A dog on a beach", r.accessibility.altText)
+        assert.are.equal("A brown dog running on the sand at sunset.", r.accessibility.extendedDescription)
+    end)
+
+    it("omits accessibility on a Lightroom that does not support the keys", function()
+        -- getRawMetadata THROWS on an unknown key; that must not kill the read.
+        local photo = helper.fakePhoto({ id = "42", fileName = "f.jpg" })
+        local raw = photo.getRawMetadata
+        photo.getRawMetadata = function(self, key)
+            if key == "altTextAccessibility" or key == "extDescrAccessibility" then
+                error("Unknown key: " .. tostring(key))
+            end
+            return raw(self, key)
+        end
+        local _, Handler = setup({ photo })
+
+        local r = Handler.getPhotoMetadata({ photo_id = "42" })
+
+        assert.is_nil(r.accessibility)
+        assert.are.equal("f.jpg", r.filename)
+    end)
+end)
+
 describe("HandlerMetadata.setGps", function()
     it("writes coordinates and altitude, verifies them and lists missing ids", function()
         local p1 = helper.fakePhoto({ id = "1" })

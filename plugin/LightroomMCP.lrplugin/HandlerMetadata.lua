@@ -124,6 +124,20 @@ function MetadataHandler.getPhotoMetadata(args)
         -- Get develop settings
         local developSettings = photo:getDevelopSettings()
 
+        -- Accessibility fields are SDK 13.2+ and getRawMetadata THROWS on a
+        -- key the running Lightroom does not know, which would take the whole
+        -- read gate down. pcall each one and omit the group when unsupported
+        -- or empty.
+        local accessibility
+        do
+            local altOk, altText = pcall(function() return photo:getRawMetadata('altTextAccessibility') end)
+            local descOk, extended = pcall(function() return photo:getRawMetadata('extDescrAccessibility') end)
+            accessibility = nonEmptyGroup({
+                altText = altOk and altText or nil,
+                extendedDescription = descOk and extended or nil,
+            })
+        end
+
         -- GPS is a raw {latitude, longitude} table; omit the group when absent
         -- or when present but carrying no coordinates.
         local gps = photo:getRawMetadata('gps')
@@ -205,6 +219,7 @@ function MetadataHandler.getPhotoMetadata(args)
                 status = photo:getFormattedMetadata('copyrightState'),
                 rightsUsageTerms = photo:getFormattedMetadata('rightsUsageTerms'),
             }),
+            accessibility = accessibility,
             developSettings = developSection,
             masks = masksSection,
         }

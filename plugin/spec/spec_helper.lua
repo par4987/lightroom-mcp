@@ -143,6 +143,8 @@ for _, key in ipairs({
     "title", "caption", "headline", "location", "city", "stateProvince",
     "country", "isoCountryCode", "creator", "copyright", "copyrightState",
     "rightsUsageTerms",
+    -- Accessibility (SDK 13.2+)
+    "altTextAccessibility", "extDescrAccessibility",
 }) do
     VALID_METADATA_KEYS[key] = true
 end
