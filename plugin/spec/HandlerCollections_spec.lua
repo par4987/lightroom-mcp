@@ -254,6 +254,102 @@ describe("HandlerCollections.deleteCollection", function()
     end)
 end)
 
+describe("HandlerCollections.organizeCollection", function()
+    -- The fake photo records keyword adds in __addedKeywords; this collection
+    -- tool verifies by reading keywords back, so the mock has to store them.
+    local function keywordAware(photo)
+        photo.addKeyword = function(_, keyword)
+            photo.__meta.keywords = photo.__meta.keywords or {}
+            table.insert(photo.__meta.keywords, keyword)
+        end
+        return photo
+    end
+
+    local function album()
+        local p1 = keywordAware(helper.fakePhoto({ id = "1", path = "/a.jpg" }))
+        local p2 = keywordAware(helper.fakePhoto({
+            id = "2", path = "/b.jpg",
+            keywords = { { getName = function() return "viejo" end } },
+        }))
+        local coll = helper.fakeCollection("Boda", { p1, p2 })
+        return coll, p1, p2
+    end
+
+    it("rates, flags, labels and tags every photo of the collection", function()
+        local coll, p1, p2 = album()
+        local _, Handler = setup({ collections = { coll } })
+
+        local r = Handler.organizeCollection({
+            collection_name = "Boda",
+            rating = 5,
+            flag = "pick",
+            color_label = "red",
+            add_keywords = { "cliente" },
+            remove_keywords = { "viejo" },
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.total)
+        assert.are.equal(2, r.verified)
+        for _, photo in ipairs({ p1, p2 }) do
+            assert.are.equal(5, photo.__meta.rating)
+            assert.are.equal(1, photo.__meta.pickStatus)
+            assert.are.equal("Red", photo.__meta.label)
+        end
+        local names = {}
+        for _, keyword in ipairs(p2.__meta.keywords) do names[#names + 1] = keyword:getName() end
+        table.sort(names)
+        assert.are.same({ "cliente" }, names)
+    end)
+
+    it("clears a rating and a label with 0 / none", function()
+        local p1 = helper.fakePhoto({ id = "1", rating = 4, label = "Red", colorNameForLabel = "Red" })
+        local _, Handler = setup({ collections = { helper.fakeCollection("X", { p1 }) } })
+
+        local r = Handler.organizeCollection({ collection_name = "X", rating = 0, color_label = "none" })
+
+        assert.is_true(r.success)
+        assert.is_nil(p1.__meta.rating)
+        assert.is_nil(p1.__meta.label)
+    end)
+
+    it("reports the photos and fields Lightroom did not keep", function()
+        local p1 = helper.fakePhoto({ id = "1" })
+        p1.setRawMetadata = function() end -- the write is discarded
+        local _, Handler = setup({ collections = { helper.fakeCollection("X", { p1 }) } })
+
+        local r = Handler.organizeCollection({ collection_name = "X", rating = 3 })
+
+        assert.is_false(r.success)
+        assert.are.equal(1, #r.mismatches)
+        assert.are.equal("1", r.mismatches[1].id)
+        assert.are.same({ "rating" }, r.mismatches[1].fields)
+        assert.is_not_nil(r.warning:find("did not keep", 1, true))
+    end)
+
+    it("validates the collection, the operation and the values", function()
+        local _, Handler = setup({ collections = { helper.fakeCollection("X", {}) } })
+        assert.has_error(function()
+            Handler.organizeCollection({})
+        end, "collection_name is required")
+        assert.has_error(function()
+            Handler.organizeCollection({ collection_name = "X" })
+        end, "give at least one of rating, flag, color_label, add_keywords or remove_keywords")
+        assert.has_error(function()
+            Handler.organizeCollection({ collection_name = "X", rating = 6 })
+        end, "rating must be an integer between 0 and 5")
+        assert.has_error(function()
+            Handler.organizeCollection({ collection_name = "X", flag = "maybe" })
+        end, "flag must be 'pick', 'reject' or 'none'")
+        assert.has_error(function()
+            Handler.organizeCollection({ collection_name = "X", color_label = "pink" })
+        end, "color_label must be one of: red, yellow, green, blue, purple, none")
+        assert.has_error(function()
+            Handler.organizeCollection({ collection_name = "Nope", rating = 1 })
+        end, "Collection not found: Nope")
+    end)
+end)
+
 describe("HandlerCollections.getCollectionPhotos", function()
     it("lists photos of a top-level collection with pagination", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg", rating = 4 })

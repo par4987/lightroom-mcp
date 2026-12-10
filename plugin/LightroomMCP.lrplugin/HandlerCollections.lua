@@ -438,4 +438,188 @@ function CollectionsHandler.getCollectionPhotos(args)
     }
 end
 
+-- =====================================================================
+-- organize_collection -- rate / flag / label / tag every photo of a collection
+-- =====================================================================
+--
+-- The per-photo tools (set_rating, set_flags, set_color_label, set_keywords)
+-- need ids, so organizing an album meant listing and paging it first. This
+-- applies the same catalog writes to the collection's whole membership in one
+-- transaction, then verifies every field by reading it back.
+--
+-- The photo list is captured BEFORE the write: a smart collection's
+-- membership can change as ratings change, and verifying against the new
+-- membership would blame the wrong photos.
+
+local ORGANIZE_COLOR_LABELS = {
+    red = "Red",
+    yellow = "Yellow",
+    green = "Green",
+    blue = "Blue",
+    purple = "Purple",
+}
+
+local MAX_ORGANIZE_PHOTOS = 5000
+
+-- Keyword names currently on a photo, as a set.
+local function keywordNames(photo)
+    local set = {}
+    for _, keyword in ipairs(photo:getRawMetadata('keywords') or {}) do
+        set[keyword:getName()] = true
+    end
+    return set
+end
+
+function CollectionsHandler.organizeCollection(args)
+    args = args or {}
+    if type(args.collection_name) ~= "string" or args.collection_name == "" then
+        error("collection_name is required")
+    end
+    local hasRating = args.rating ~= nil
+    local hasFlag = args.flag ~= nil
+    local hasLabel = args.color_label ~= nil
+    local adds = args.add_keywords
+    local removes = args.remove_keywords
+    local hasAdds = type(adds) == "table" and #adds > 0
+    local hasRemoves = type(removes) == "table" and #removes > 0
+    if not (hasRating or hasFlag or hasLabel or hasAdds or hasRemoves) then
+        error("give at least one of rating, flag, color_label, add_keywords or remove_keywords")
+    end
+
+    if hasRating and (type(args.rating) ~= "number" or args.rating ~= math.floor(args.rating)
+        or args.rating < 0 or args.rating > 5) then
+        error("rating must be an integer between 0 and 5")
+    end
+
+    local pickStatus
+    if hasFlag then
+        if args.flag == "pick" then pickStatus = 1
+        elseif args.flag == "reject" then pickStatus = -1
+        elseif args.flag == "none" then pickStatus = 0
+        else error("flag must be 'pick', 'reject' or 'none'") end
+    end
+
+    local labelValue, expectedLabel
+    if hasLabel then
+        if args.color_label == "none" then
+            labelValue, expectedLabel = nil, "gray"
+        else
+            labelValue = ORGANIZE_COLOR_LABELS[args.color_label]
+            if not labelValue then
+                error("color_label must be one of: red, yellow, green, blue, purple, none")
+            end
+            expectedLabel = labelValue
+        end
+    end
+
+    for _, list in ipairs({ adds, removes }) do
+        if list ~= nil then
+            if type(list) ~= "table" then
+                error("add_keywords and remove_keywords must be arrays")
+            end
+            for _, keyword in ipairs(list) do
+                if type(keyword) ~= "string" or keyword == "" then
+                    error("keywords must be non-empty strings")
+                end
+            end
+        end
+    end
+
+    local catalog = LrApplication.activeCatalog()
+
+    local photos = nil
+    catalog:withReadAccessDo(function()
+        local target = findCollection(catalog, args.collection_name)
+        if not target then error("Collection not found: " .. args.collection_name) end
+        photos = target:getPhotos() or {}
+    end)
+    local total = #photos
+    if total > MAX_ORGANIZE_PHOTOS then
+        error(string.format("The collection has %d photos; at most %d can be organized per call",
+            total, MAX_ORGANIZE_PHOTOS))
+    end
+
+    local removeSet = {}
+    for _, keyword in ipairs(removes or {}) do removeSet[keyword] = true end
+
+    catalog:withWriteAccessDo("Organize Collection", function()
+        local keywordObjects = {}
+        for _, keyword in ipairs(adds or {}) do
+            -- returnExisting=true: an existing keyword is reused, not doubled.
+            keywordObjects[#keywordObjects + 1] = catalog:createKeyword(keyword, {}, true, nil, true)
+        end
+
+        -- The SDK rejects a literal 0 on rating; nil means "no rating".
+        local ratingValue = args.rating
+        if ratingValue == 0 then ratingValue = nil end
+
+        for _, photo in ipairs(photos) do
+            if hasRating then photo:setRawMetadata('rating', ratingValue) end
+            if hasFlag then photo:setRawMetadata('pickStatus', pickStatus) end
+            if hasLabel then photo:setRawMetadata('label', labelValue) end
+            for _, keyword in ipairs(keywordObjects) do photo:addKeyword(keyword) end
+            if next(removeSet) then
+                for _, keyword in ipairs(photo:getRawMetadata('keywords') or {}) do
+                    if removeSet[keyword:getName()] then photo:removeKeyword(keyword) end
+                end
+            end
+        end
+    end)
+
+    -- Verify every requested field on every photo of the captured list.
+    local mismatches = {}
+    catalog:withReadAccessDo(function()
+        for _, photo in ipairs(photos) do
+            local bad = {}
+            if hasRating then
+                if (photo:getRawMetadata('rating') or 0) ~= args.rating then bad[#bad + 1] = "rating" end
+            end
+            if hasFlag then
+                if (photo:getRawMetadata('pickStatus') or 0) ~= pickStatus then bad[#bad + 1] = "flag" end
+            end
+            if hasLabel then
+                local current = photo:getRawMetadata('colorNameForLabel')
+                if tostring(current):lower() ~= tostring(expectedLabel):lower() then
+                    bad[#bad + 1] = "color_label"
+                end
+            end
+            if hasAdds or hasRemoves then
+                local names = keywordNames(photo)
+                for _, keyword in ipairs(adds or {}) do
+                    if not names[keyword] then bad[#bad + 1] = "add_keywords" break end
+                end
+                for _, keyword in ipairs(removes or {}) do
+                    if names[keyword] then bad[#bad + 1] = "remove_keywords" break end
+                end
+            end
+            if #bad > 0 then mismatches[#mismatches + 1] = { id = photo.localIdentifier, fields = bad } end
+        end
+    end)
+
+    local verified = total - #mismatches
+    Log.info(string.format("organizeCollection('%s'): %d photo(s), %d verified, %d mismatched",
+        args.collection_name, total, verified, #mismatches))
+
+    local result = {
+        success = #mismatches == 0,
+        collection = args.collection_name,
+        total = total,
+        verified = verified,
+        applied = {
+            rating = hasRating or nil,
+            flag = hasFlag or nil,
+            color_label = hasLabel or nil,
+            add_keywords = hasAdds or nil,
+            remove_keywords = hasRemoves or nil,
+        },
+        message = string.format("Organized %d of %d photo(s) in '%s'",
+            verified, total, args.collection_name),
+    }
+    if #mismatches > 0 then
+        result.mismatches = mismatches
+        result.warning = "Lightroom did not keep every change; see mismatches (id + fields)."
+    end
+    return result
+end
+
 return CollectionsHandler

@@ -271,6 +271,7 @@ local DISPATCH = {
     -- Collection membership, folder photos and the keyword tree.
     remove_from_collection = HandlerCollections.removeFromCollection,
     delete_collection = HandlerCollections.deleteCollection,
+    organize_collection = HandlerCollections.organizeCollection,
     get_folder_photos = HandlerCatalog.getFolderPhotos,
     rename_keyword = HandlerCatalog.renameKeyword,
     remove_keyword_subtree = HandlerCatalog.removeKeywordSubtree,

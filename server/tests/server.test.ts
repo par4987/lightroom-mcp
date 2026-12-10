@@ -53,10 +53,10 @@ describe('createMcpServer', () => {
   });
 
   describe('ListTools', () => {
-    it('returns all 82 tools', async () => {
+    it('returns all 83 tools', async () => {
       pair = await connect();
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(82);
+      expect(tools).toHaveLength(83);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
@@ -174,7 +174,7 @@ describe('createMcpServer', () => {
       pair = await connect({ readOnly: '1' });
       const { tools } = await pair.client.listTools();
       expect(tools.length).toBeGreaterThan(0);
-      expect(tools.length).toBeLessThan(82);
+      expect(tools.length).toBeLessThan(83);
       expect(tools.map((t) => t.name)).toContain('search_photos');
       expect(tools.map((t) => t.name)).not.toContain('set_develop_settings');
     });

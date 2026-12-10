@@ -313,6 +313,7 @@ const MUTATING_TOOLS = [
   "match_photo_style",
   "remove_from_collection",
   "delete_collection",
+  "organize_collection",
   "rename_keyword",
   "remove_keyword_subtree",
   "delete_masks",
@@ -1881,6 +1882,32 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         collection_name: { type: "string", minLength: 1, description: "Collection path from list_collections, or a bare name" },
       },
       required: ["collection_name"],
+    },
+  },
+  {
+    name: "organize_collection",
+    luaHandler: "HandlerCollections.organizeCollection",
+    description:
+      "Rate, flag, colour-label and/or tag EVERY photo of a collection in one catalog write, then verify each field by reading it back: rating (0-5, 0 clears), flag (pick/reject/none), color_label (red/yellow/green/blue/purple/none), add_keywords/remove_keywords. Give at least one. The membership is captured before the write (smart collections can change as ratings change) and at most 5000 photos are organized per call. Returns total, verified and per-photo mismatches.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: { type: "string", minLength: 1, description: "Collection path from list_collections, or a bare name" },
+        rating: { type: "integer", minimum: 0, maximum: 5, description: "Star rating; 0 clears it" },
+        flag: { type: "string", enum: ["pick", "reject", "none"] },
+        color_label: { type: "string", enum: ["red", "yellow", "green", "blue", "purple", "none"] },
+        add_keywords: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 100, description: "Keywords to add to every photo" },
+        remove_keywords: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 100, description: "Keywords to remove from every photo" },
+      },
+      required: ["collection_name"],
+      anyOf: [
+        { required: ["rating"] },
+        { required: ["flag"] },
+        { required: ["color_label"] },
+        { required: ["add_keywords"] },
+        { required: ["remove_keywords"] },
+      ],
     },
   },
   {

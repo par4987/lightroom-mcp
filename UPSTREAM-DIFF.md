@@ -18,16 +18,16 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 82 contra 72 herramientas
+## Inventario: 83 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **82** |
+| Herramientas en nuestro fork | **83** |
 | Herramientas en upstream v0.27.0 | **72** |
 | Compartidas (mismo nombre) | **53** |
-| Solo en nuestro fork | **29** |
+| Solo en nuestro fork | **30** |
 | Solo en upstream | **19** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
@@ -143,11 +143,13 @@ Con esto quedan **19 entradas del upstream**, casi todas variantes de nombre de 
 
 **Duodécimo lote (2026-12-09, sin herramientas nuevas):** `add_local_adjustment` acepta `mask_type: "brush"` con `dabs` y `radius`, así que también funciona a través de `create_mask_batch`. Se valida en vivo en dos copias virtuales: con un pincel existente como template (2 máscaras) y sin template, armando el `Mask/Aggregate` + `Mask/Paint` desde cero (1 máscara) -- Lightroom 16.0.1 aceptó ambas y el guard las verificó tras recomputo. La estructura se aprendió de una muestra dibujada a mano: el aggregate contiene uno o más `Mask/Paint` con `Dabs` = `"d x y"`, `Radius`, `Flow` y `CenterWeight`.
 
+**Decimotercer lote (2026-12-10, 83 herramientas):** `organize_collection`, una herramienta propia (no del upstream) para etiquetar y calificar un álbum entero: rating, bandera, etiqueta de color y alta/baja de keywords sobre todas las fotos de una colección en una sola escritura, verificando campo por campo. La membresía se captura ANTES de escribir (una colección inteligente puede cambiar cuando cambian los ratings) y se limita a 5000 fotos por llamada. Validado en vivo sobre dos copias virtuales dentro de una colección de prueba: rating, bandera y keywords se verificaron; `color_label` no persiste en esta instalación de LrC 16.0.1 (el `set_color_label` preexistente tampoco: Lightroom acepta la clave `label` y la descarta), y la herramienta lo reporta como mismatch en vez de fingir éxito.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **524 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **533 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

@@ -315,6 +315,10 @@
       "description": "Delete a collection; photos stay in the catalog."
     },
     {
+      "name": "organize_collection",
+      "description": "Rate, flag, label and tag every photo of a collection."
+    },
+    {
       "name": "get_folder_photos",
       "description": "List the photos of one folder from list_folders."
     },
