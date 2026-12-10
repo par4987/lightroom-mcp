@@ -1,6 +1,6 @@
 # Diff contra el upstream y plan de funcionalidad
 
-**Fecha:** 2026-11-29 · **Nuestro fork:** 3.3.0 (`@pired/lightroom-mcp`, sin publicar) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
+**Fecha:** 2026-12-10 · **Nuestro fork:** 3.4.0 (`@pired/lightroom-mcp`, en desarrollo; 3.3.0 es la publicada) · **Upstream:** `Automaat/lightroom-mcp` v0.27.0 / `main`
 
 Este documento responde a una pregunta concreta: ¿seguimos añadiendo funcionalidad a nuestro MCP o migramos al "oficial" de Adobe? La respuesta es **seguir con el nuestro y usar el upstream como fuente de cherry-picks**. Adobe no ofrece hoy nada que sustituya el acceso al catálogo local de Lightroom Classic.
 
