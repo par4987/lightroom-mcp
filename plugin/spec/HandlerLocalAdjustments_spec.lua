@@ -877,6 +877,80 @@ describe("HandlerLocalAdjustments.updateGradientMask", function()
     end)
 end)
 
+describe("HandlerLocalAdjustments.combineMask", function()
+    local function twoMaskPhoto()
+        local base = sampleCorrection()
+        base.CorrectionMasks[1].MaskID = "base-1"
+        local source = sampleCorrection()
+        source.CorrectionID = "c2"
+        source.CorrectionMasks[1].MaskID = "source-1"
+        source.CorrectionMasks[1].MaskInverted = true
+        return makePhoto({
+            id = "1", path = "/a.jpg",
+            developSettings = { MaskGroupBasedCorrections = { base, source } },
+        })
+    end
+
+    local function component(photo)
+        local stored = photo.getDevelopSettings().MaskGroupBasedCorrections
+        return stored[1].CorrectionMasks[#stored[1].CorrectionMasks], stored
+    end
+
+    it("adds a component with the add encoding and leaves the source alone", function()
+        local photo = twoMaskPhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        local r = Handler.combineMask({
+            photo_id = "1", base_mask_id = "base-1", mask_id = "source-1", operation = "add",
+        })
+
+        assert.is_true(r.success)
+        assert.is_not_nil(r.new_mask_id)
+        local added, stored = component(photo)
+        assert.are.equal(2, #stored[1].CorrectionMasks)
+        assert.are.equal(0, added.MaskBlendMode)
+        assert.is_true(added.MaskID ~= "source-1")
+        -- The source correction keeps its own mask.
+        assert.are.equal(1, #stored[2].CorrectionMasks)
+    end)
+
+    it("encodes subtract and intersect as Lightroom stores them", function()
+        local photo = twoMaskPhoto()
+        local _, Handler = setup({ photos = { photo } })
+
+        Handler.combineMask({
+            photo_id = "1", base_mask_id = "base-1", mask_id = "source-1", operation = "subtract",
+        })
+        local subtracted = component(photo)
+        assert.are.equal(1, subtracted.MaskBlendMode)
+        assert.are.equal(0, subtracted.MaskValue)
+
+        Handler.combineMask({
+            photo_id = "1", base_mask_id = "base-1", mask_id = "source-1", operation = "intersect",
+        })
+        local intersected = component(photo)
+        assert.are.equal(1, intersected.MaskBlendMode)
+        assert.are.equal(1, intersected.MaskValue)
+        -- Source is inverted, so intersect keeps MaskInverted=false: the
+        -- component must represent the INVERSE of what the source shows.
+        assert.is_false(intersected.MaskInverted)
+    end)
+
+    it("validates ids, the operation and self-combination", function()
+        local photo = twoMaskPhoto()
+        local _, Handler = setup({ photos = { photo } })
+        assert.has_error(function()
+            Handler.combineMask({ photo_id = "1", base_mask_id = "base-1", mask_id = "source-1", operation = "magic" })
+        end, "operation must be 'add', 'subtract' or 'intersect'")
+        assert.has_error(function()
+            Handler.combineMask({ photo_id = "1", base_mask_id = "base-1", mask_id = "base-1" })
+        end, "base_mask_id and mask_id must be different masks")
+        assert.has_error(function()
+            Handler.combineMask({ photo_id = "1", base_mask_id = "ghost", mask_id = "source-1" })
+        end, "No mask with id ghost on this photo (check list_masks)")
+    end)
+end)
+
 describe("HandlerLocalAdjustments.addBrushStrokes", function()
     local function brushPhoto()
         local correction = {

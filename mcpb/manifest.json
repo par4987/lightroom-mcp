@@ -373,6 +373,10 @@
     {
       "name": "add_brush_strokes",
       "description": "Append dabs to an existing brush mask."
+    },
+    {
+      "name": "combine_mask",
+      "description": "Add, subtract or intersect one mask into another."
     }
   ],
   "user_config": {

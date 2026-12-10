@@ -934,6 +934,94 @@ function LocalAdjustmentsHandler.createMaskBatch(args)
     }
 end
 
+-- =====================================================================
+-- combine_mask -- add/subtract/intersect one mask into another correction
+-- =====================================================================
+--
+-- Lightroom encodes the operation per component, not with a named field
+-- (confirmed on a hand-made sample and the community XMP corpus):
+--
+--   MaskBlendMode = 0                      -> add (union)
+--   MaskBlendMode = 1, MaskValue = 0       -> subtract
+--   MaskBlendMode = 1, MaskInverted = true -> intersect ("subtract the inverse")
+--
+-- The source mask is cloned into the base correction with a new identity; the
+-- source correction is left untouched.
+
+local COMBINE_OPERATIONS = { add = true, subtract = true, intersect = true }
+
+function LocalAdjustmentsHandler.combineMask(args)
+    args = args or {}
+    if args.photo_id == nil or args.photo_id == "" then
+        error("photo_id is required")
+    end
+    if args.base_mask_id == nil or args.base_mask_id == "" then
+        error("base_mask_id is required (the mask that receives the combination)")
+    end
+    if args.mask_id == nil or args.mask_id == "" then
+        error("mask_id is required (the mask to combine in)")
+    end
+    local operation = args.operation or "add"
+    if not COMBINE_OPERATIONS[operation] then
+        error("operation must be 'add', 'subtract' or 'intersect'")
+    end
+    if tostring(args.base_mask_id) == tostring(args.mask_id) then
+        error("base_mask_id and mask_id must be different masks")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local photo = resolveOnePhoto(catalog, args.photo_id)
+
+    local corrections = readCorrections(photo)
+    if not findMaskComponent(corrections, args.base_mask_id) then
+        error("No mask with id " .. tostring(args.base_mask_id) .. " on this photo (check list_masks)")
+    end
+    if not findMaskComponent(corrections, args.mask_id) then
+        error("No mask with id " .. tostring(args.mask_id) .. " on this photo (check list_masks)")
+    end
+
+    local newMaskId
+    GuardedMaskWrite.apply(catalog, photo, {
+        description = "MCP Combine Mask",
+        build = function(previous)
+            local baseCorrection = findCorrectionByMaskId(previous, args.base_mask_id)
+            local _, source = findMaskComponent(previous, args.mask_id)
+            if not baseCorrection or not source then
+                error("a mask disappeared before the write")
+            end
+            local component = GuardedMaskWrite.deepClone(source)
+            component.MaskID = newUuid()
+            component.MaskSyncID = newSyncId()
+            if operation == "add" then
+                component.MaskBlendMode = 0
+            elseif operation == "subtract" then
+                component.MaskBlendMode = 1
+                component.MaskValue = 0
+            else -- intersect
+                component.MaskBlendMode = 1
+                component.MaskValue = 1
+                component.MaskInverted = not (source.MaskInverted == true)
+            end
+            newMaskId = component.MaskID
+            baseCorrection.CorrectionMasks[#baseCorrection.CorrectionMasks + 1] = component
+            return previous
+        end,
+    })
+
+    local combined = findMaskComponent(readCorrections(photo), newMaskId)
+    Log.info(string.format("combineMask(%s %s %s)", tostring(args.base_mask_id),
+        operation, tostring(args.mask_id)))
+    return {
+        success = combined ~= nil,
+        photo_id = photo.localIdentifier,
+        base_mask_id = tostring(args.base_mask_id),
+        mask_id = tostring(args.mask_id),
+        operation = operation,
+        new_mask_id = newMaskId and tostring(newMaskId) or nil,
+        note = "Components live in the base correction; the source correction was left untouched.",
+    }
+end
+
 -- Adds dabs to an EXISTING brush mask (Mask/Paint inside an aggregate), the
 -- structure Lightroom 16.x stores: each dab is the string "d x y" with
 -- normalized coordinates, and the mask keeps a single Radius/Flow for the

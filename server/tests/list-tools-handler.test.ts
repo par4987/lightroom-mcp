@@ -74,8 +74,8 @@ const EXPECTED_TOOL_NAMES = [
 ] as const;
 
 describe('TOOL_DEFINITIONS', () => {
-  it('contains exactly 85 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(85);
+  it('contains exactly 86 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(86);
   });
 
   it('tool names are unique', () => {

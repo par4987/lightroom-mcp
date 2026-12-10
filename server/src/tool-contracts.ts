@@ -325,6 +325,7 @@ const MUTATING_TOOLS = [
   "update_gradient_mask",
   "create_mask_batch",
   "add_brush_strokes",
+  "combine_mask",
 ] as const;
 
 /**
@@ -1523,6 +1524,23 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       anyOf: [{ required: ["mask_id"] }, { required: ["remove_all"] }],
       // A specific mask and remove_all are alternatives.
       not: { required: ["mask_id", "remove_all"] },
+    },
+  },
+  {
+    name: "combine_mask",
+    luaHandler: "HandlerLocalAdjustments.combineMask",
+    description:
+      "Combine one mask into another mask's correction (from list_masks): operation 'add' (union), 'subtract' or 'intersect'. The source mask is cloned with a new identity into the base correction; the source correction stays untouched. Goes through the guarded mask writer and returns new_mask_id.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        base_mask_id: { type: "string", minLength: 1, description: "Mask that receives the combination" },
+        mask_id: { type: "string", minLength: 1, description: "Mask to combine in" },
+        operation: { type: "string", enum: ["add", "subtract", "intersect"], description: "How to combine (default add)" },
+      },
+      required: ["photo_id", "base_mask_id", "mask_id"],
     },
   },
   {
