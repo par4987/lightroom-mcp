@@ -361,8 +361,13 @@ function M.fakeCollection(name, photos, opts)
     photos = photos or {}
     opts = opts or {}
     local addedPhotos = {}
+    local currentName = name
+    local searchDesc = opts.searchDesc
     return {
-        getName = function() return name end,
+        getName = function() return currentName end,
+        setName = function(_, newName) currentName = newName end,
+        getSearchDescription = function() return searchDesc end,
+        setSearchDescription = function(_, desc) searchDesc = desc end,
         type = function() return opts.smart and "LrSmartCollection" or "LrCollection" end,
         isSmartCollection = function() return opts.smart == true end,
         getPhotos = function() return photos end,

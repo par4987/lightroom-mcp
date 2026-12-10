@@ -6,7 +6,7 @@ export const TOOLSET_NAMES = ["core", "develop", "masks"] as const;
 export type Toolset = (typeof TOOLSET_NAMES)[number];
 
 /**
- * Which toolset each of our 83 tools belongs to. Unlike the upstream, the
+ * Which toolset each of our 85 tools belongs to. Unlike the upstream, the
  * default is ALL toolsets: hiding tools by default would break every existing
  * `npx @pired/lightroom-mcp` install. This is a narrowing switch, not a new
  * default. A tool missing from these lists fails a contract test, so a newly
@@ -48,6 +48,8 @@ const CORE_TOOLS = [
   "remove_from_collection",
   "delete_collection",
   "organize_collection",
+  "get_smart_collection",
+  "update_smart_collection",
   "get_folder_photos",
   "rename_keyword",
   "remove_keyword_subtree",

@@ -6,7 +6,7 @@ local function setup(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
-        LrTasks = { sleep = function() end },
+        LrTasks = { sleep = function() end, pcall = function(fn, ...) return pcall(fn, ...) end },
     })
     package.loaded.HandlerCollections = nil
     return catalog, require 'HandlerCollections'
@@ -347,6 +347,67 @@ describe("HandlerCollections.organizeCollection", function()
         assert.has_error(function()
             Handler.organizeCollection({ collection_name = "Nope", rating = 1 })
         end, "Collection not found: Nope")
+    end)
+end)
+
+describe("HandlerCollections smart collection rules", function()
+    local function smartCollection()
+        return helper.fakeCollection("Best", {}, {
+            smart = true,
+            searchDesc = {
+                combine = "union",
+                { criteria = "rating", operation = ">=", value = 4 },
+                { criteria = "keywords", operation = "all", value = "boda" },
+            },
+        })
+    end
+
+    it("reads the rules back", function()
+        local _, Handler = setup({ collections = { smartCollection() } })
+
+        local r = Handler.getSmartCollection({ collection_name = "Best" })
+
+        assert.is_true(r.success)
+        assert.are.equal("union", r.smart.combine)
+        assert.are.equal(2, #r.smart.rules)
+        assert.are.equal("rating", r.smart.rules[1].criteria)
+        assert.are.equal(4, r.smart.rules[1].value)
+    end)
+
+    it("replaces the rules and renames", function()
+        local coll = smartCollection()
+        local _, Handler = setup({ collections = { coll } })
+
+        local r = Handler.updateSmartCollection({
+            collection_name = "Best",
+            new_name = "Mejores",
+            combine = "intersect",
+            rules = { { criteria = "rating", operation = "==", value = 5 } },
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal("Mejores", r.verified.name)
+        assert.are.equal("intersect", r.verified.combine)
+        assert.are.equal(1, #r.verified.rules)
+        assert.are.equal(5, r.verified.rules[1].value)
+        assert.are.equal("Mejores", coll:getName())
+    end)
+
+    it("rejects a non-smart collection, missing arguments and bad rules", function()
+        local _, Handler = setup({ collections = { helper.fakeCollection("Normal", {}) } })
+
+        assert.has_error(function()
+            Handler.getSmartCollection({ collection_name = "Normal" })
+        end, "Not a smart collection: Normal")
+        assert.has_error(function()
+            Handler.updateSmartCollection({ collection_name = "Normal" })
+        end, "give new_name and/or rules")
+        assert.has_error(function()
+            Handler.updateSmartCollection({ collection_name = "Normal", rules = {} })
+        end, "rules is required (at least one)")
+        assert.has_error(function()
+            Handler.getSmartCollection({})
+        end, "collection_name is required")
     end)
 end)
 

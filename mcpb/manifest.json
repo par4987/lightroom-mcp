@@ -319,6 +319,14 @@
       "description": "Rate, flag, label and tag every photo of a collection."
     },
     {
+      "name": "get_smart_collection",
+      "description": "Read a smart collection's rules, combine mode and count."
+    },
+    {
+      "name": "update_smart_collection",
+      "description": "Change a smart collection's name and/or rules."
+    },
+    {
       "name": "get_folder_photos",
       "description": "List the photos of one folder from list_folders."
     },

@@ -250,6 +250,7 @@ const READ_ONLY_TOOLS = [
   "get_ai_metadata",
   "get_folder_photos",
   "get_photo_previews",
+  "get_smart_collection",
 ] as const;
 
 /**
@@ -314,6 +315,7 @@ const MUTATING_TOOLS = [
   "remove_from_collection",
   "delete_collection",
   "organize_collection",
+  "update_smart_collection",
   "rename_keyword",
   "remove_keyword_subtree",
   "delete_masks",
@@ -1831,6 +1833,58 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
       },
       required: ["name", "rules"],
+    },
+  },
+  {
+    name: "get_smart_collection",
+    luaHandler: "HandlerCollections.getSmartCollection",
+    description:
+      "Read a smart collection's rules (the same shape create_smart_collection takes), its combine mode, name and current photo count.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: { type: "string", minLength: 1, description: "Collection path from list_collections, or a bare name" },
+      },
+      required: ["collection_name"],
+    },
+  },
+  {
+    name: "update_smart_collection",
+    luaHandler: "HandlerCollections.updateSmartCollection",
+    description:
+      "Change a smart collection's name and/or its rules (rules REPLACE the whole list). Verified by reading back from the same collection object, so a same-named collection elsewhere cannot be confused with it.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: { type: "string", minLength: 1, description: "Collection path from list_collections, or a bare name" },
+        new_name: { type: "string", minLength: 1, maxLength: 255, description: "New collection name" },
+        combine: {
+          type: "string",
+          enum: ["intersect", "union"],
+          description: "How rules combine: 'intersect' (AND, default) or 'union' (OR)",
+        },
+        rules: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          description: "Replacement rule list",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              criteria: { type: "string", minLength: 1 },
+              operation: { type: "string", minLength: 1 },
+              value: { oneOf: [{ type: "string" }, { type: "number" }] },
+              value2: { oneOf: [{ type: "string" }, { type: "number" }] },
+            },
+            required: ["criteria", "operation", "value"],
+          },
+        },
+      },
+      required: ["collection_name"],
+      anyOf: [{ required: ["new_name"] }, { required: ["rules"] }],
     },
   },
   {

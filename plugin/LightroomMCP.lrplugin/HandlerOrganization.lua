@@ -7,6 +7,7 @@ local LrFileUtils = import 'LrFileUtils'
 
 local PhotoLookup = require 'PhotoLookup'
 local PhotoFields = require 'PhotoFields'
+local CollectionRules = require 'CollectionRules'
 local Log = require 'Log'
 
 local OrganizationHandler = {}
@@ -422,48 +423,18 @@ function OrganizationHandler.createSmartCollection(args)
         error("name must be at most 255 characters")
     end
 
-    local rules = args.rules
-    if type(rules) ~= "table" or #rules == 0 then
-        error("rules is required (at least one)")
-    end
-    if #rules > MAX_SMART_COLLECTION_RULES then
-        error("rules must contain at most " .. MAX_SMART_COLLECTION_RULES .. " entries")
-    end
-
-    local combine = args.combine or "intersect"
-    if combine ~= "intersect" and combine ~= "union" then
-        error("combine must be 'intersect' (AND, default) or 'union' (OR)")
-    end
-
-    local searchDesc = { combine = combine }
-    for i, rule in ipairs(rules) do
-        if type(rule) ~= "table" then
-            error("rules[" .. i .. "] must be an object")
-        end
-        if type(rule.criteria) ~= "string" or rule.criteria == "" then
-            error("rules[" .. i .. "].criteria is required (e.g. 'keywords', 'rating', 'filename', 'captureTime')")
-        end
-        if type(rule.operation) ~= "string" or rule.operation == "" then
-            error("rules[" .. i .. "].operation is required (e.g. 'all', 'any', '==', '>=', 'in', 'startsWith')")
-        end
-        if rule.value == nil then
-            error("rules[" .. i .. "].value is required")
-        end
-        local r = {
-            criteria = rule.criteria,
-            operation = rule.operation,
-            value = tostring(rule.value),
-        }
-        if rule.value2 ~= nil then r.value2 = tostring(rule.value2) end
-        table.insert(searchDesc, r)
-    end
+    -- One shared validator, so create/get/update cannot drift apart.
+    local searchDesc = CollectionRules.toSearchDesc(args.rules, args.combine)
 
     local catalog = LrApplication.activeCatalog()
     local createdCollection = nil
     local createError = nil
 
     catalog:withWriteAccessDo("Create Smart Collection", function()
-        local ok, result = pcall(function()
+        -- LrTasks.pcall, not plain pcall: createSmartCollection yields, and a
+        -- C-level pcall frame refuses that ("Yielding is not allowed within a
+        -- C or metamethod call", measured live).
+        local ok, result = LrTasks.pcall(function()
             return catalog:createSmartCollection(name, searchDesc, nil, true)
         end)
         if ok then
@@ -480,21 +451,28 @@ function OrganizationHandler.createSmartCollection(args)
         error("createSmartCollection returned no collection (duplicate name?)")
     end
 
-    -- Read back the name through the returned collection object.
+    -- Read back the name through the returned collection object, INSIDE a read
+    -- gate: collection properties are gated (the same reason list_collections
+    -- reads its names there), and an ungated read came back empty live.
     local verifiedName = nil
-    pcall(function() verifiedName = createdCollection:getName() end)
+    catalog:withReadAccessDo(function()
+        local ok, name = LrTasks.pcall(function() return createdCollection:getName() end)
+        if ok then verifiedName = name end
+    end)
 
+    -- #searchDesc counts only the array part; the combine key is not a rule.
+    local ruleCount = #CollectionRules.toRules(searchDesc)
     Log.info(string.format("Created smart collection '%s' (%d rule(s))",
-        name, #rules))
+        name, ruleCount))
 
     local result = {
         success = true,
         name = name,
         verified_name = verifiedName,
-        rule_count = #rules,
-        combine = combine,
+        rule_count = ruleCount,
+        combine = searchDesc.combine,
         message = string.format("Created smart collection '%s' with %d rule(s)",
-            name, #rules),
+            name, ruleCount),
     }
     if verifiedName == nil then
         result.warning = "Collection created but its name could not be read back."

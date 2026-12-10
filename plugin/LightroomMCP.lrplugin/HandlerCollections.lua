@@ -3,6 +3,7 @@ local LrTasks = import 'LrTasks'
 
 local PhotoLookup = require 'PhotoLookup'
 local PhotoFields = require 'PhotoFields'
+local CollectionRules = require 'CollectionRules'
 local Log = require 'Log'
 
 local CollectionsHandler = {}
@@ -620,6 +621,105 @@ function CollectionsHandler.organizeCollection(args)
         result.warning = "Lightroom did not keep every change; see mismatches (id + fields)."
     end
     return result
+end
+
+-- =====================================================================
+-- get_smart_collection / update_smart_collection
+-- =====================================================================
+--
+-- create_smart_collection could only write rules once; there was no way to
+-- read them back or change them without deleting the collection. The rules
+-- use the same shape as search_photos and create_smart_collection.
+
+local function requireCollectionName(args)
+    if type(args.collection_name) ~= "string" or args.collection_name == "" then
+        error("collection_name is required")
+    end
+end
+
+local function requireSmart(catalog, name)
+    local target = findCollection(catalog, name)
+    if not target then error("Collection not found: " .. name) end
+    if not target:isSmartCollection() then error("Not a smart collection: " .. name) end
+    return target
+end
+
+function CollectionsHandler.getSmartCollection(args)
+    args = args or {}
+    requireCollectionName(args)
+
+    local catalog = LrApplication.activeCatalog()
+    local data
+    catalog:withReadAccessDo(function()
+        local target = requireSmart(catalog, args.collection_name)
+        local searchDesc = target:getSearchDescription() or {}
+        data = {
+            name = target:getName(),
+            combine = CollectionRules.combineOf(searchDesc),
+            rules = CollectionRules.toRules(searchDesc),
+        }
+        -- The count evaluates the rules, and Lightroom's engine can fail on
+        -- a stored rule set (e.g., a bad value type). The rules are the point
+        -- of this tool, so report the count error instead of losing them.
+        local ok, photos = LrTasks.pcall(function() return target:getPhotos() end)
+        if ok then
+            data.photo_count = #(photos or {})
+        else
+            data.photo_count_error = tostring(photos)
+        end
+    end)
+
+    Log.info(string.format("getSmartCollection('%s'): %d rule(s)",
+        args.collection_name, #data.rules))
+    return { success = true, collection = args.collection_name, smart = data }
+end
+
+function CollectionsHandler.updateSmartCollection(args)
+    args = args or {}
+    requireCollectionName(args)
+
+    local hasName = args.new_name ~= nil
+    local hasRules = args.rules ~= nil
+    if not hasName and not hasRules then
+        error("give new_name and/or rules")
+    end
+    if hasName and (type(args.new_name) ~= "string" or args.new_name == "") then
+        error("new_name must be a non-empty string")
+    end
+    -- Validate the rules BEFORE opening the write gate.
+    local searchDesc = hasRules and CollectionRules.toSearchDesc(args.rules, args.combine) or nil
+
+    local catalog = LrApplication.activeCatalog()
+    local updated
+    catalog:withWriteAccessDo("Update Smart Collection", function()
+        updated = requireSmart(catalog, args.collection_name)
+        if hasName then updated:setName(args.new_name) end
+        if hasRules then updated:setSearchDescription(searchDesc) end
+    end)
+
+    -- Read back from the SAME object: re-finding by name could hit a
+    -- same-named collection elsewhere in the tree.
+    local verified = {}
+    catalog:withReadAccessDo(function()
+        local stored = updated:getSearchDescription() or {}
+        verified.name = updated:getName()
+        verified.combine = CollectionRules.combineOf(stored)
+        verified.rules = CollectionRules.toRules(stored)
+    end)
+
+    if hasName and verified.name ~= args.new_name then
+        error("Lightroom did not rename the collection")
+    end
+
+    Log.info(string.format("updateSmartCollection('%s'): name=%s, %d rule(s)",
+        args.collection_name, tostring(verified.name), #verified.rules))
+    return {
+        success = true,
+        collection = verified.name,
+        verified = verified,
+        message = string.format("Updated '%s' (%d rule(s))",
+            tostring(verified.name), #verified.rules),
+    }
 end
 
 return CollectionsHandler

@@ -519,7 +519,7 @@ describe("HandlerOrganization.createSmartCollection", function()
         assert.are.equal("keywords", created.__smartSearchDesc[1].criteria)
         assert.are.equal("wedding", created.__smartSearchDesc[1].value)
         assert.are.equal(">=", created.__smartSearchDesc[2].operation)
-        assert.are.equal("3", created.__smartSearchDesc[2].value)
+        assert.are.equal(3, created.__smartSearchDesc[2].value)
     end)
 
     it("supports union (OR) combining and value2 ranges", function()
@@ -539,13 +539,15 @@ describe("HandlerOrganization.createSmartCollection", function()
         assert.are.equal("2026-12-31", desc[1].value2)
     end)
 
-    it("coerces numeric values to strings like findPhotos does", function()
+    it("keeps numeric values as numbers: Lightroom fails comparing them as strings", function()
+        -- Measured live: a rating rule stored as "5" made Lightroom's search
+        -- engine raise "attempt to compare string with number".
         local catalog, Handler = setup({})
         Handler.createSmartCollection({
             name = "Rated",
             rules = { { criteria = "rating", operation = "==", value = 5 } },
         })
-        assert.are.equal("5", catalog.getCreatedCollections()[1].__smartSearchDesc[1].value)
+        assert.are.equal(5, catalog.getCreatedCollections()[1].__smartSearchDesc[1].value)
     end)
 
     it("validates name, rules and combine", function()
