@@ -37,7 +37,11 @@ proposing are always allowed — they are how you decide what to propose.
    reason per change. "Exposure +0.4 to open the shadows on the left wall, which
    the window is behind" is reviewable; "+0.4 exposure" is not.
 3. **Apply it.** `set_develop_settings`, `set_white_balance`, `add_local_adjustment`,
-   `add_ai_mask`, `ai_denoise`, `apply_auto`.
+   `add_ai_mask`, `ai_denoise`, `apply_auto`. For masks also `add_range_mask`,
+   `combine_mask` (add/subtract/intersect), `invert_mask`, `add_brush_strokes`,
+   `update_gradient_mask`, `set_mask_curves` and `edit_mask_point_colors`; each
+   one goes through the guarded mask writer, which rolls the photo back and
+   says so when Lightroom does not keep the change.
 4. **Render and look.** `get_photo_preview` at `medium`. Check `size_usable`
    first — see below, this is where the loop silently lies to you.
 5. **Say what you actually see**, not what you intended. "The shadows opened but
@@ -108,7 +112,9 @@ premature failure looks like a failure of the tool, not of the clock:
 | `add_ai_mask` | 120s | on-device AI, seconds per photo |
 | `add_local_adjustment`, `remove_mask` | 120s | force a recompute before verifying |
 | `set_flags` | 120s | large batches go through the UI, one at a time |
-| `create_virtual_copies` | 120s | measured 26–36s for 7–8 copies |
+| `create_virtual_copies` | 120s | measured 26-36s for 7-8 copies |
+| `get_photo_stats`, `rank_by_sharpness`, `get_photo_previews` | 60-90s | one preview render per photo (30-40s each on a cold cache): partial results come back with `remaining_ids` |
+| `create_mask_batch`, `organize_collection`, batch `reset_develop`/`ai_denoise` | 240s | many photos, one guarded write each; they stop with `remaining_ids` |
 
 `get_photo_preview` is asynchronous — Lightroom builds standard previews in the
 background, so a photo that has never been previewed can take a while. A slow
@@ -132,9 +138,12 @@ falling back to `add_local_adjustment`.
 
 ## Rollback
 
-`create_snapshot` before you start, and be straight about what it buys: the SDK
-can create snapshots but cannot list or restore them, so the person restores
-from Lightroom's own panel.
+`create_snapshot` before you start, and be straight about what it buys: the
+snapshot cycle is complete now - `list_develop_snapshots` shows the ids,
+`apply_develop_snapshot` restores one and `delete_develop_snapshot` removes it -
+so a rollback is something you can perform, not only the person. Restoring is
+destructive (it replaces the current settings) and goes through the same
+confirmation gate as the rest.
 
 The rollback **you** can perform is `reset_develop`, and it is not partial —
 `scope: "params"` with the parameter names, or `scope: "tools"` for crop /
@@ -150,9 +159,37 @@ then remove them from the catalog without touching anything on disk.
 ## Destructive tools
 
 `remove_from_catalog` and `remove_mask` with `remove_all: true` require an
-explicit `confirm: true`. That flag is not a formality — it is the only thing
+explicit `confirm: true`. That flag is not a formality - it is the only thing
 between the call and deleted catalog entries. Ask before you set it, and do not
 set it in the same breath as the proposal; wait for the answer.
+
+The same gate covers `reset_develop`, `clear_spots`, `apply_develop_snapshot`,
+`delete_develop_snapshot`, `undo_last_step` and `delete_spot`. When the client
+can show a confirmation dialog the person is asked; when it cannot, the server
+refuses the call unless they opted in with `LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM`.
+A refusal there is the gate working, not a broken tool - say so instead of
+retrying.
+
+## Evidence before you render
+
+A render costs time; the numbers are cheaper and tell you where to look:
+
+- `get_photo_stats` - 64-bin luma histogram, mean luminance, shadow/highlight
+  clipping fractions and a sharpness score of the rendered preview. Check
+  clipping before proposing exposure moves, and compare before/after to see
+  whether an edit actually moved the numbers.
+- `rank_by_sharpness` - orders a burst by measured sharpness (only comparable
+  within one scene) and can star the best frame. Culling first saves rendering
+  the losers.
+- `find_duplicate_groups` - groups near-duplicates and bursts by preview hash
+  plus capture time.
+- `get_photo_previews` - several photos attached in one call, each with its
+  `image_index`, when you need to compare frames.
+- `summarize_develop_settings` - your own keepers' medians by camera and ISO
+  band: a data-backed starting point instead of a guess.
+
+Every one of them measures the RENDERED JPEG preview, not the raw sensor data,
+and says so; treat clipping and focus as approximate.
 
 ## Before anything
 
