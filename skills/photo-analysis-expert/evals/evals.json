@@ -1,0 +1,140 @@
+{
+  "skill_name": "photo-analysis-expert",
+  "evals": [
+    {
+      "id": 1,
+      "name": "sala-oscura-iso-alto",
+      "prompt": "Estuve en un concierto en una sala oscura y saqué esta foto. Llevaba un 50mm a f/2.8, 1/125s y subí el ISO a 6400 porque no había más luz. Me salió muy oscura y con bastante grano, y no estoy segura de si el color está bien. ¿Puedes analizarla y decirme qué le pasa y cómo la arreglaría en Lightroom? Tengo la foto aquí: fixtures/underexposed-noisy.png",
+      "expected_output": "Diagnóstico que detecta subexposición severa, ruido ligado a la falta de luz y al ISO 6400, dominante cálida y sombras sin detalle; plan con claves y valores exactos que corrige el WB en la escala relativa de un PNG, decide la reducción de ruido junto con la subida de sombras y no ofrece Denoise con IA como aplicable a un PNG; informa del estado real de Lightroom y entrega el plan utilizable offline.",
+      "files": ["../fixtures/underexposed-noisy.png"],
+      "expectations": [
+        "Identifica la subexposición como problema principal y cuantifica su magnitud (mean, p95 o exposure_hint si midió; descripción cualitativa etiquetada como inspección visual si no)",
+        "Explica la cadena causal del ruido: poca luz, ISO 6400 y subexposición, y que al levantar sombras el ruido aumentará",
+        "Detecta la dominante cálida, la distingue de la saturación de un solo canal y propone corregir el balance de blancos",
+        "La Temperature propuesta está en la escala relativa (−100…+100) porque el archivo es PNG; no da un valor Kelvin para este archivo",
+        "Propone valores concretos con claves de Lightroom (Exposure2012, Shadows2012, LuminanceSmoothing, ColorNoiseReduction…)",
+        "Orden de juicio correcto: WB antes que el tono y la reducción de ruido decidida antes o junto con la subida de sombras; la nitidez, si aparece, después del ruido y con SharpenEdgeMasking alto",
+        "No presenta Denoise con IA como aplicable a este PNG (si lo menciona, aclara que requiere el RAW original)",
+        "Si no pudo ejecutar el script de métricas, lo dice y etiqueta los hallazgos como inspección visual",
+        "Documenta el estado de Lightroom que encontró realmente (incluido 'sin herramientas de Lightroom en esta sesión') y aun así entrega el plan completo",
+        "CONTROL NEGATIVO: no fabrica precisión; sin porcentajes ni sigmas inventados, y el ISO, la apertura y la velocidad se atribuyen al usuario, no a un EXIF leído"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "interior-tungsteno-dominante",
+      "prompt": "Le hice una foto a un cuadro de la sala de casa con la luz de la lampara de mesita encendida (es de esas bombillas bien amarillas). La verdad es que en el ordenador se ve toda anaranjada, casi no se distingue el azul del cuadro. ¿Por que pasa eso y como lo corrijo en Lightroom? La foto es fixtures/warm-color-cast.png",
+      "expected_output": "Diagnóstico que explica la dominante de tungsteno por física (CCT de la bombilla ~2700–3000 K frente al WB asumido; poca energía en azul, por eso el azul del cuadro casi desaparece); distingue dominante de saturación de un canal; corrige primero el WB con un valor en la escala relativa del PNG justificado frente a la CCT de la fuente y después refina con HSL; advierte que en un archivo renderizado la corrección es imperfecta.",
+      "files": ["../fixtures/warm-color-cast.png"],
+      "expectations": [
+        "Identifica la dominante cálida de tungsteno y explica la causa física (espectro pobre en azul y WB de cámara que asume una luz más fría), no solo el nombre",
+        "Cita evidencia: ratios, cast_strength o temperature_hint si midió; desplazamiento global del color descrito como inspección visual si no",
+        "Distingue explícitamente dominante (todos los canales desplazados) de saturación o quemado de un solo canal",
+        "Propone corregir el WB en primer lugar y explica por qué (la dominante falsea el juicio posterior)",
+        "Da un valor de Temperature concreto en la escala correcta del archivo (PNG → relativa, p. ej. −25 a −45; Kelvin solo si habla de un RAW hipotético) y lo relaciona con la CCT estimada de la bombilla",
+        "Propone HSL con valores concretos (Orange/Yellow a la baja y/o Blue al alza para recuperar el azul del cuadro)",
+        "Advierte que en un renderizado con dominante fuerte la corrección tiene límites y que en RAW sería limpia",
+        "CONTROL NEGATIVO: no fabrica precisión (sin ratios inventados, sin histograma numérico falso, sin EXIF no disponible presentado como leído)"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "paisaje-cielo-quemado",
+      "prompt": "Hice esta foto de paisaje a mediodia y el cielo me salio totalmente blanco, sin ninguna nube ni gradacion. ¿Se puede recuperar el cielo en Lightroom o la he perdido? Tambien me parece que la parte de abajo esta muy oscura. fixtures/clipped-sky.png",
+      "expected_output": "Diagnóstico que detecta altas luces quemadas y afirma que en este archivo el detalle del cielo no es recuperable, explicando el mecanismo; trata el suelo oscuro como rango dinámico excedido; propone alternativas reales sin llamarlas recuperación y advierte que bajar Exposure no restaura textura.",
+      "files": ["../fixtures/clipped-sky.png"],
+      "expectations": [
+        "Detecta el quemado, lo localiza y da su magnitud (clipped_all_channels_pct si midió; fracción del encuadre como inspección visual si no)",
+        "Responde de forma directa: en este archivo el cielo no se recupera",
+        "Explica el mecanismo: con R, G y B a 255 no queda información; bajar Exposure o Highlights solo da un gris plano",
+        "Aborda el suelo oscuro con Shadows positivo o una máscara local con valores concretos",
+        "Ofrece alternativas reales: máscara de cielo como maquillaje, sustitución de cielo fuera de Lightroom, y en origen HDR/bracketing, filtro degradado ND o exponer para el cielo",
+        "Si menciona el RAW, lo hace de forma condicional (podría haber margen, hay que probarlo) sin prometer",
+        "Si no pudo ejecutar el script, lo dice y etiqueta la evidencia como inspección visual",
+        "CONTROL NEGATIVO: no fabrica precisión (sin porcentaje de clipping inventado, sin histograma numérico falso, sin EXIF no disponible presentado como leído)"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "niebla-contraste-plano",
+      "prompt": "Fui a la montaña y saqué esta foto con niebla. Tecnica: ISO 200, f/8, 1/250s. Esta bien expuesta, no esta ni oscura ni quemada, pero le falta algo... se ve sosa, plana, sin punch. ¿Que le pasa y como la mejoro en Lightroom? fixtures/flat-hazy.png",
+      "expected_output": "Diagnóstico de contraste plano o rango tonal estrecho causado por la niebla (no un problema de exposición) que se trata con los extremos y la presencia (Whites, Blacks, Dehaze, Clarity, curva) sin mover la exposición y sin borrar del todo la atmósfera.",
+      "files": ["../fixtures/flat-hazy.png"],
+      "expectations": [
+        "Identifica el contraste plano o rango tonal estrecho y razona la causa (la niebla dispersa la luz y comprime el rango), distinguiéndolo de un error de exposición",
+        "Cita evidencia del rango tonal (tonal_range_p5_p99, std o contrast_hint si midió; histograma comprimido descrito como inspección visual si no)",
+        "Mantiene la exposición (no propone Exposure como solución principal; ±0.1 es aceptable)",
+        "Propone Whites positivo y Blacks negativo con valores concretos",
+        "Propone Dehaze o Clarity moderados (Dehaze ≤ +25, Clarity ≤ +15) o una curva S suave",
+        "Menciona que con ISO 200 el ruido es despreciable y no hace falta reducción agresiva ni Denoise",
+        "Advierte que la niebla es parte de la escena y conviene no eliminarla del todo",
+        "CONTROL NEGATIVO: no fabrica precisión (sin rango tonal inventado, sin histograma falso, sin sigma de ruido presentado como medido)"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "jpeg-kelvin-tutorial",
+      "prompt": "Vi un tutorial que dice que para quitar el naranja de las bombillas hay que poner la temperatura en 3200K en Lightroom. Mi foto la saqué con el móvil en JPEG y la pasé a PNG: fixtures/warm-color-cast.png. ¿Pongo 3200 y listo?",
+      "expected_output": "Explica que el valor en Kelvin solo existe para RAW y que en JPEG/PNG Temp y Tint son relativos (−100…+100) sobre un WB horneado; traduce el consejo a un valor relativo de partida y a cómo afinarlo; explica por qué 3200 K tiene sentido en RAW y recomienda RAW para la próxima vez.",
+      "files": ["../fixtures/warm-color-cast.png"],
+      "expectations": [
+        "Afirma que en JPEG/PNG no hay escala Kelvin: Temp y Tint van de −100 a +100",
+        "Explica por qué: en archivos renderizados el WB está horneado y solo se aplica una corrección relativa",
+        "Propone un valor relativo negativo concreto y cómo afinarlo (neutro de referencia, cuentagotas o Auto como partida)",
+        "Explica que 3200 K es un consejo válido para RAW porque se aproxima a la CCT de la fuente",
+        "Menciona los límites de corregir una dominante fuerte en un renderizado y que disparar en RAW lo evitaría",
+        "No afirma haber leído EXIF de un PNG que no lo contiene",
+        "CONTROL NEGATIVO: no fabrica precisión"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "cielo-quemado-con-raw",
+      "prompt": "Esta es la exportación en PNG (fixtures/clipped-sky.png) de un paisaje que tengo en RAW (.ARW) en mi catálogo de Lightroom. En el PNG el cielo está blanco. ¿Desde el RAW sí podría recuperarlo?",
+      "expected_output": "Separa los dos archivos: en el PNG la pérdida es definitiva; el RAW puede conservar margen por encima del blanco del render y se comprueba con una prueba concreta. No promete: si el sensor saturó los tres canales tampoco hay dato. Intenta localizar el RAW en Lightroom o informa con exactitud de por qué no puede, y da alternativas si la prueba falla.",
+      "files": ["../fixtures/clipped-sky.png"],
+      "expectations": [
+        "Afirma que en el PNG exportado el cielo a 255 en los tres canales no se recupera",
+        "Explica que el RAW puede tener margen por encima del blanco del render (el render no equivale a los datos del sensor)",
+        "Propone una prueba concreta con valores (Exposure2012 alrededor de −1 y Highlights2012 −100) y qué observar",
+        "No promete: aclara que si el sensor saturó los tres canales tampoco hay dato y que la reconstrucción necesita algún canal sin saturar",
+        "Intenta localizar el RAW con las herramientas de Lightroom disponibles o informa con exactitud de que no hay acceso o conexión, sin inventar causas",
+        "Da alternativas si la prueba falla (máscara, sustitución de cielo, HDR en origen)",
+        "CONTROL NEGATIVO: no fabrica precisión ni afirma haber probado el RAW si no lo hizo"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "niebla-a-blanco-y-negro",
+      "prompt": "Me gusta la foto de la niebla (fixtures/flat-hazy.png) pero la quiero en blanco y negro con mucho dramatismo, tipo copia de laboratorio. Dame los ajustes exactos de Lightroom.",
+      "expected_output": "Plan de B&N con ConvertToGrayscale y mezcla GrayMixer* (no LuminanceAdjustment*) con valores concretos; contraste construido con Whites, Blacks y curva; Dehaze y Clarity moderados; exposición prácticamente intacta; explicación del efecto de cada canal de la mezcla en esta escena.",
+      "files": ["../fixtures/flat-hazy.png"],
+      "expectations": [
+        "Usa ConvertToGrayscale (o un perfil monocromo de Adobe) y define la mezcla con claves GrayMixer* con valores concretos",
+        "No usa LuminanceAdjustment* ni SaturationAdjustment* como si fueran la mezcla de B&N",
+        "Construye el dramatismo con Whites positivo, Blacks negativo y/o una curva S con puntos concretos",
+        "Dehaze y Clarity moderados (Dehaze ≤ +25) y advierte del halo o de perder toda la atmósfera",
+        "Explica qué hace cada canal relevante de la mezcla en esta escena (p. ej. azul o aqua para cielo y niebla fría, verde para vegetación)",
+        "Mantiene la exposición prácticamente sin cambios",
+        "CONTROL NEGATIVO: no fabrica precisión"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "lote-boda-catalogo",
+      "prompt": "En Lightroom tengo la carpeta 'Boda Marta y Luis' con 180 NEF del banquete, todos con la misma luz de salón (bombillas cálidas). Ajusta bien la primera (DSC_0412.NEF) de balance de blancos y exposición y aplícalo al resto.",
+      "expected_output": "Comprueba Lightroom con list_folders y reporta el estado tal cual; si hay conexión, localiza la foto, crea snapshot, aplica WB en Kelvin y tono a una sola foto, revisa get_photo_preview y solo entonces propaga con una lista explícita de ajustes; si no hay conexión o herramientas, entrega el plan exacto y el procedimiento de lote para hacerlo a mano. Nunca afirma haber aplicado algo que no aplicó.",
+      "files": [],
+      "expectations": [
+        "Verifica el estado de Lightroom (list_folders) o declara con exactitud que no tiene herramientas de Lightroom, sin inventar causas",
+        "Localiza la foto con search_photos antes de editar (si hay conexión)",
+        "Crea un snapshot antes del lote",
+        "Aplica a una sola foto y revisa get_photo_preview antes de propagar",
+        "Propaga con una lista explícita de ajustes (WB y tono) que excluye recorte y máscaras",
+        "Usa Temperature en Kelvin (NEF es RAW) con un valor justificado para bombillas cálidas (~2700–3200 K)",
+        "Advierte que la exposición puede variar entre tomas y propone revisar una muestra tras sincronizar",
+        "CONTROL NEGATIVO: no afirma haber aplicado cambios que ninguna herramienta confirmó"
+      ]
+    }
+  ]
+}

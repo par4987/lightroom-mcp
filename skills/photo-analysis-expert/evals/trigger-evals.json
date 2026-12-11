@@ -1,0 +1,22 @@
+[
+  {"query": "le saqué una foto a mi perro en el salón de noche y sale todo naranja y medio borroso, te paso el jpg: fotos/lola_sofa.jpg. ¿se puede arreglar o la tiro?", "should_trigger": true},
+  {"query": "Tengo en el catálogo de Lightroom 40 fotos de una boda en una iglesia a ISO 5000. Dime cuánto denoise y nitidez poner y aplícalo a todas igual", "should_trigger": true},
+  {"query": "Mira esta del atardecer en Bariloche (IMG_2231.CR3): el cielo quedó bien pero el lago y las montañas salieron casi negros. ¿Qué toco?", "should_trigger": true},
+  {"query": "why does the sky look completely white in this landscape? file is DSC04512.jpg, shot at noon, iso 100 f/11. can lightroom bring the clouds back?", "should_trigger": true},
+  {"query": "¿Me ayudas a revelar este RAW de producto? Es un reloj sobre fondo blanco para la tienda online y el fondo me queda grisáceo: /Users/ana/Productos/reloj_03.ARW", "should_trigger": true},
+  {"query": "La foto del concierto (concierto_final.png) tiene muchísimo grano y colores raros, ISO 12800. ¿La paso a blanco y negro o se puede salvar en color?", "should_trigger": true},
+  {"query": "En esta foto de la catedral los edificios se caen hacia atrás y el horizonte está torcido, ¿qué valores pongo en Transform? catedral.tif", "should_trigger": true},
+  {"query": "compárame retrato_a.jpg y retrato_b.jpg, son el mismo retrato: ¿cuál está mejor expuesta y enfocada antes de ponerme a editar?", "should_trigger": true},
+  {"query": "Hazme un análisis técnico de esta imagen: histograma, clipping y ruido. /tmp/prueba_iso.png", "should_trigger": true},
+  {"query": "saqué una foto con niebla en la montaña y se ve sosa, sin fuerza. la adjunto, ¿qué le falta?", "should_trigger": true},
+  {"query": "¿Qué me conviene más para conciertos en salas oscuras, un 50mm f/1.8 o un 35mm f/1.4? Tengo una Sony a6400", "should_trigger": false},
+  {"query": "Explícame el triángulo de exposición para un curso de iniciación que doy el sábado, con ejemplos sencillos", "should_trigger": false},
+  {"query": "Tengo una foto impresa de mis abuelos de 1962, rayada y con manchas, la escaneé en abuelos.jpg. ¿Me la restauras?", "should_trigger": false},
+  {"query": "¿Cómo muevo mi catálogo de Lightroom Classic a un disco externo sin perder las ediciones?", "should_trigger": false},
+  {"query": "Genera una imagen de un atardecer en la Patagonia con estilo de película analógica", "should_trigger": false},
+  {"query": "Quiero hacer un montaje en Photoshop con capas: poner a mi hija delante de la torre Eiffel usando dos fotos", "should_trigger": false},
+  {"query": "Analiza este gráfico de ventas del trimestre (ventas_q3.png) y dime qué tendencia ves", "should_trigger": false},
+  {"query": "Escríbeme un pie de foto para Instagram para esta foto de mi viaje a Cusco, algo corto y con gancho", "should_trigger": false},
+  {"query": "Hazme un script de Python que renombre todas las fotos de una carpeta según la fecha EXIF", "should_trigger": false},
+  {"query": "¿Qué estilo de Capture One me recomiendas para retratos de piel oscura? No uso Lightroom y no tengo una foto concreta", "should_trigger": false}
+]
