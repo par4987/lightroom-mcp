@@ -26,6 +26,7 @@ local HandlerAIMasks = require 'HandlerAIMasks'
 local HandlerCatalog = require 'HandlerCatalog'
 local HandlerPreview = require 'HandlerPreview'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
+local HandlerLensBlur = require 'HandlerLensBlur'
 local HandlerSnapshots = require 'HandlerSnapshots'
 local HandlerUndo = require 'HandlerUndo'
 local HandlerAiMetadata = require 'HandlerAiMetadata'
@@ -292,6 +293,9 @@ local DISPATCH = {
     combine_mask = HandlerLocalAdjustments.combineMask,
     set_mask_curves = HandlerLocalAdjustments.setMaskCurves,
     edit_mask_point_colors = HandlerLocalAdjustments.editMaskPointColors,
+    -- Lens Blur drives the Develop UI; the read-back decides success.
+    get_lens_blur = HandlerLensBlur.get,
+    set_lens_blur = HandlerLensBlur.set,
 }
 
 -- Generous wait so the very first response after handshake doesn't get

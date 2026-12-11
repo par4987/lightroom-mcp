@@ -375,6 +375,14 @@
       "description": "Add the same local mask to several photos."
     },
     {
+      "name": "get_lens_blur",
+      "description": "Read the Lens Blur controls of a photo."
+    },
+    {
+      "name": "set_lens_blur",
+      "description": "Set Lens Blur amount, focal range, bokeh and more."
+    },
+    {
       "name": "add_brush_strokes",
       "description": "Append dabs to an existing brush mask."
     },

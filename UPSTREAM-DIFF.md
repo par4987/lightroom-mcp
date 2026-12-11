@@ -18,17 +18,17 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 89 contra 72 herramientas
+## Inventario: 91 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **89** |
+| Herramientas en nuestro fork | **91** |
 | Herramientas en upstream v0.27.0 | **72** |
-| Compartidas (mismo nombre) | **57** |
+| Compartidas (mismo nombre) | **59** |
 | Solo en nuestro fork | **32** |
-| Solo en upstream | **15** |
+| Solo en upstream | **13** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
 
@@ -132,7 +132,7 @@ Nota de keep: nuestro servidor conecta un `Server` de bajo nivel por stdio sin `
 
 **Investigación de formatos estructurados (2026-12-09):** escaneadas 60 fotos de la carpeta de pruebas buscando muestras ya guardadas de spots (`RetouchInfo`) y máscaras de pincel (`Mask/Paint`): solo aparecieron 2 `Mask/Image`, ninguna muestra. Sin un ejemplo real no se portan esos formatos: el string de spot no etiqueta sus grupos finales y los dabs del pincel tienen un esquema propio. Se necesita una sesión de Lightroom con una copia virtual donde se dibuje a mano un spot y una máscara de pincel; después se leen las estructuras y se implementan sin adivinar.
 
-**Lens Blur (2026-12-09):** el port se implementó y se revirtió. `LrDevelopController.getValue('LensBlurActive')` responde, pero `setValue('LensBlurActive', true)` no tuvo efecto en esta instalación de LrC 16.0.1 (los controles siguen `unavailable` y nada quedó guardado en `LensBlur`). El upstream maneja la misma API, así que probablemente depende del panel abierto o de la GPU; no se deja una herramienta que no funciona.
+**Lens Blur (2026-12-10):** portado y validado. La receta que funciona en LrC 16.0.1 es: activar la foto en Revelar, `LrDevelopController.revealPanel("lensBlurPanel")` (sin el panel abierto los controles no existen y `setValue` es un no-op silencioso), `setValue("LensBlurActive", 1)` y ESPERAR a que termine el cálculo de profundidad antes de escribir los sliders (si no, la activación los absorbe: amount=20 volvía como el default 50). Ni el booleano del upstream ni el `1/0` de varunkumar alcanzan por sí solos, y la variante con write gate que usa varunkumar contradice nuestra medición de que anidar comandos del controlador en un gate es rechazado. Nuestra versión además verifica contra lo guardado en `LensBlur`.
 
 **Undécimo lote (2026-12-09, 82 herramientas):** con una muestra real dibujada a mano por el usuario se destrabaron los formatos estructurados:
 
@@ -179,7 +179,7 @@ Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real so
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **553 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **562 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

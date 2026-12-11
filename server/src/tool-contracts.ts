@@ -252,6 +252,7 @@ const READ_ONLY_TOOLS = [
   "get_photo_previews",
   "get_smart_collection",
   "list_export_presets",
+  "get_lens_blur",
 ] as const;
 
 /**
@@ -329,6 +330,7 @@ const MUTATING_TOOLS = [
   "combine_mask",
   "set_mask_curves",
   "edit_mask_point_colors",
+  "set_lens_blur",
 ] as const;
 
 /**
@@ -1637,6 +1639,46 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         radius: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "Brush radius for the whole stroke set" },
       },
       required: ["photo_id", "mask_id", "dabs"],
+    },
+  },
+  {
+    name: "get_lens_blur",
+    luaHandler: "HandlerLensBlur.get",
+    description:
+      "Read Lens Blur controls for a photo (Lightroom Classic 13.3+, Process Version 3+): active, amount, cat_eye, highlights_boost, focal_range (near/far) and bokeh style. Activates the photo in Develop to read them, then puts the module and selection back. Controls this Lightroom does not expose are listed in unavailable. Read-only.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_id: photoIdSchema("Photo ID or file path") },
+      required: ["photo_id"],
+    },
+  },
+  {
+    name: "set_lens_blur",
+    luaHandler: "HandlerLensBlur.set",
+    description:
+      "Set any subset of Lens Blur controls (Lightroom Classic 13.3+, Process Version 3+): active, amount, cat_eye, highlights_boost, focal_range {near, far} (0-100, near <= far), bokeh (Circle, SoapBubble, Blade, Ring, Anamorphic). Lens Blur is enabled first so Lightroom computes the depth map; active=false disables it after the other changes. Every value is range-checked and verified against what Lightroom STORED: unsaved values are reported in not_verified instead of claimed as applied.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        active: { type: "boolean" },
+        amount: { type: "number", description: "Blur amount (Lightroom's own range is enforced at runtime)" },
+        cat_eye: { type: "number" },
+        highlights_boost: { type: "number" },
+        focal_range: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            near: { type: "number", minimum: 0, maximum: 100 },
+            far: { type: "number", minimum: 0, maximum: 100 },
+          },
+          required: ["near", "far"],
+        },
+        bokeh: { type: "string", enum: ["Circle", "SoapBubble", "Blade", "Ring", "Anamorphic"] },
+      },
+      required: ["photo_id"],
     },
   },
   {

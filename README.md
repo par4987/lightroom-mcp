@@ -4,7 +4,7 @@
 
 > Publicado en npm como **`@pired/lightroom-mcp`** — `npm i -g @pired/lightroom-mcp` · `npx -y @pired/lightroom-mcp`.
 > Fork extendido de [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) (MIT).
-> Mantiene **las 18 herramientas originales** y agrega **68 herramientas nuevas** (**89 en total**).
+> Mantiene **las 18 herramientas originales** y agrega **70 herramientas nuevas** (**91 en total**).
 
 ---
 
@@ -62,6 +62,7 @@
 | `update_gradient_mask` | Mueve o redimensiona una máscara degradada/radial existente por `mask_id`, sin tocar sus sliders y conservando la geometría que no se indica. Pasa por el guard. |
 | `create_mask_batch` | Aplica la misma máscara local (linear/radial + sliders) a 1-20 fotos con una escritura protegida por foto; errores aislados y deadline de 240 s con `remaining_ids`. |
 | `add_brush_strokes` | Agrega trazos a una máscara de pincel existente (`dabs` = puntos x,y normalizados, radio opcional) y verifica el conteo. Crear un pincel desde cero no está soportado. |
+| `get_lens_blur` / `set_lens_blur` | Lee y ajusta Lens Blur (LrC 13.3+, Process Version 3+): activo, intensidad, cat eye, refuerzo de luces, rango focal near/far y forma del bokeh. Abre el panel de Lens Blur en Revelar (sin eso el controlador ignora las escrituras), espera el cálculo de profundidad y verifica contra lo que Lightroom guardó. |
 | `combine_mask` | Combina una máscara dentro de la corrección de otra: `add` (unión), `subtract` o `intersect`. La fuente se clona con identidad nueva y su corrección original no se toca. Pasa por el guard de máscaras. |
 | `set_mask_curves` | Curva tonal local en una máscara (canal principal o RGB), con endpoints automáticos y verificación. |
 | `edit_mask_point_colors` | Edita una máscara de rango de color (point color): cantidad de color, inversión y puntos de muestra, verificado. |
@@ -188,7 +189,7 @@ El servidor es **MCP estándar sobre stdio** — funciona con cualquier cliente 
 
 ### Filtrar herramientas (`LIGHTROOM_MCP_TOOLS`)
 
-Con 89 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
+Con 91 herramientas el listado consume ~8–12k tokens por turno. Para modelos o clientes con presupuesto ajustado, limitá las expuestas:
 
 ```json
 "env": { "LIGHTROOM_MCP_TOOLS": "search_photos,get_photo_preview,set_develop_settings,copy_develop_settings" }
@@ -459,7 +460,7 @@ node manual-test.mjs                          # sonda TCP directa (sin MCP)
 
 Estructura del repo:
 
-- `server/` — servidor MCP en TypeScript (contratos de las 89 herramientas en `src/tool-contracts.ts`).
+- `server/` — servidor MCP en TypeScript (contratos de las 91 herramientas en `src/tool-contracts.ts`).
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.
