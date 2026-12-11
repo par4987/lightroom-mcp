@@ -1,6 +1,6 @@
 {
   "_about": [
-    "Reference cases for the photo-edit-advisor skill.",
+    "Reference cases for the photo-analysis-expert skill (measured on exported frames).",
     "",
     "Photos are named by catalogue id and filename, never bundled: the RAW files live",
     "on the photographer's disk and the JPEGs are re-exported per run. That keeps",

@@ -1,6 +1,6 @@
 """Drift guard for the SKILL.md contract.
 
-Same reasoning as photo-edit-advisor's guard: a skill ships as instructions with
+Same reasoning as photo-analysis-expert's guard: a skill ships as instructions with
 no hook to intercept a tool call, so the wording IS the enforcement. These tests
 fail when a future edit quietly turns a gate back into a suggestion.
 
@@ -89,10 +89,11 @@ class SkillContractTest(unittest.TestCase):
         self.assertIn("Name exactly which you are about to run", self.text)
 
     def test_it_does_not_reinvent_the_other_skill(self):
-        # Dust/noise measurement belongs to photo-edit-advisor. Duplicating it
-        # here would put two answers in front of the model for the same question.
-        self.assertIn("`reference/recipes.md` is **not** loaded here", self.text)
-        self.assertIn("photo-edit-advisor", self.text)
+        # Dust/noise measurement belongs to photo-analysis-expert. Duplicating
+        # it here would put two answers in front of the model for the same
+        # question.
+        self.assertIn("`references/09-recetas-de-escena.md` is **not** loaded here", self.text)
+        self.assertIn("photo-analysis-expert", self.text)
 
 
 if __name__ == "__main__":

@@ -14,18 +14,18 @@ claude --plugin-dir /path/to/lightroom-mcp
 
 Then `/mcp` should list `plugin:lightroom-classic-ai:lightroom`, and the skills
 are available as `/lightroom-classic-ai:photo-edit-loop` and
-`/lightroom-classic-ai:photo-edit-advisor`.
+`/lightroom-classic-ai:photo-analysis-expert`.
 
 ## The two skills
 
 | Skill | What it is for |
 | --- | --- |
 | `photo-edit-loop` | The edit-verify loop. Propose a change, render it, **look at the render**, correct it, then `copy_develop_settings` to the batch. Teaches checking `size_usable`, so a stale thumbnail is not mistaken for a failed edit. |
-| `photo-edit-advisor` | Measurements an agent cannot make by eye: sensor vs lens dust, and how far the shadows can lift before noise breaks the photo. Needs numpy + pillow. |
+| `photo-analysis-expert` | Measured diagnosis (exposure, colour, noise, sensor vs lens dust, shadow headroom) plus a Develop plan with exact slider values, applied through the MCP when asked. Merged with the former photo-edit-advisor. Needs numpy + pillow for the measurement scripts. |
 
-They are deliberately not merged. One starts from a photo someone wants edited
-and verifies by looking; the other starts from measurements and bounds the
-proposal before anything is applied.
+They are deliberately kept separate: one starts from a photo someone wants
+edited and verifies by looking; the other starts from measurements and bounds
+the proposal before anything is applied.
 
 [GUIA-SKILLS.md](GUIA-SKILLS.md) is the long-form guide: when to pick each,
 the loop step by step, the `size_usable` trap, batching, honest limits, and

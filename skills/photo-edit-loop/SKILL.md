@@ -210,11 +210,11 @@ them:
 
 ## Reference
 
-- `reference/recipes.md` is **not** loaded here. It belongs to the
-  `photo-edit-advisor` skill, which measures dust and noise before proposing.
-  Use that skill instead of guessing at lifts when the question is how far a
-  photo can be pushed. This skill starts from a photo the person already wants
-  edited.
-- `evals/` in `photo-edit-advisor` holds reference cases and a rubric for
-  judging a proposed edit — useful if you want to know what a good proposal is
+- `references/09-recetas-de-escena.md` is **not** loaded here. It belongs to
+  the `photo-analysis-expert` skill, which measures dust and noise before
+  proposing. Use that skill instead of guessing at lifts when the question is
+  how far a photo can be pushed. This skill starts from a photo the person
+  already wants edited.
+- `evals/` in `photo-analysis-expert` holds reference cases and a rubric for
+  judging a proposed edit - useful if you want to know what a good proposal is
   held to before you write one.

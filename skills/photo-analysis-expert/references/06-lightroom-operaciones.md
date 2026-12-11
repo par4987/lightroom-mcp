@@ -66,7 +66,52 @@ Resumen de 04: solo RAW; en Lightroom Classic 14.4 o posterior es un ajuste del 
 - Medir una foto del catálogo: `export_photos` a JPEG sRGB (calidad 95+) en una carpeta temporal y `photo-metrics` sobre esa copia.
 - `export_photos`: jpeg/png/tiff/original, `quality`, `width`/`height`, `on_existing` (rename/overwrite/skip), `watermark` (preset exacto; `list_watermarks`). Lightroom no pregunta al sobrescribir: no uses `overwrite` sin confirmación.
 
+## Evidencia y culling
+- `get_photo_stats` (1–20 fotos): histograma de 64 bins, luminancia media, fracciones de clipping y nitidez del **JPEG renderizado** (no del sensor). Sirve para decidir antes de gastar un render y para comparar antes/después. `complete=false` + `remaining_ids` si se agota el plazo.
+- `rank_by_sharpness` (1–20 fotos): ordena por nitidez medida; solo comparable dentro de una misma escena. Con `apply_ratings` marca 5★ a la mejor y 1★ al resto.
+- `get_photo_previews` (1–20): adjunta varias previsualizaciones de una vez, con `image_index` por foto; tope de 6 imágenes / 8 MiB por llamada.
+- `find_duplicate_groups` (1–100): agrupa duplicados y ráfagas por dHash + hora de captura RAW.
+- `summarize_develop_settings`: medianas por cámara y banda ISO sobre tus fotos mejor puntuadas (solo lectura).
+
+## Instantáneas y undo
+- `create_snapshot` (con `replace`), `list_develop_snapshots`, `apply_develop_snapshot` y `delete_develop_snapshot`: el ciclo completo. Aplicar una instantánea pisa los ajustes actuales: es destructivo y pasa por la compuerta de confirmación.
+- `undo_last_step` deshace **un** paso del historial COMPARTIDO con el usuario (puede incluir una acción suya o de otro plugin): exige `confirm=true`.
+
+## Compuerta de herramientas destructivas
+`reset_develop`, `clear_spots`, `remove_mask`, `remove_from_catalog`, `apply_develop_snapshot`, `delete_develop_snapshot`, `undo_last_step` y `delete_spot` piden confirmación humana. Si el cliente no puede mostrar el diálogo, el servidor las rechaza salvo que el usuario haya activado `LIGHTROOM_MCP_ALLOW_MODEL_CONFIRM=1`. Un rechazo así no es un error de la herramienta.
+
+## Filtros del servidor
+- `LIGHTROOM_MCP_READ_ONLY=true`: oculta y rechaza toda herramienta que escribe.
+- `LIGHTROOM_MCP_TOOLSETS=core,develop,masks,all`: limita las familias publicadas (`core` siempre incluido).
+- `LIGHTROOM_MCP_TOOLS`: lista explícita por nombre.
+
+## Argumentos que conviene conocer
+- `search_photos`, `get_selected_photos` y `get_collection_photos` aceptan `include_path=false` para ahorrar contexto.
+- `get_photo_metadata` acepta `sections=["developSettings","masks"]`: sin `sections` devuelve el resumen compacto de siempre.
+- `set_develop_settings` acepta `items=[{photo_id, settings}]` (hasta 100 fotos en una escritura) además de `photo_id`+`settings`.
+- `copy_develop_settings` y `apply_develop_preset` aceptan `dry_run=true`.
+- `export_photos` acepta `preset_name`/`preset_folder` (de `list_export_presets`): el preset aporta formato, calidad, tamaño, espacio de color, subcarpeta y colisiones; los argumentos explícitos mandan.
+- `export_photo_metadata`: metadatos de hasta 1000 fotos a un JSON en disco (`destination`, `overwrite`).
+
+## Máscaras (herramientas nuevas)
+`delete_masks` (borra varias por id), `invert_mask` (`in_place` o `copy`), `combine_mask` (`add`/`subtract`/`intersect`; el componente combinado se guarda con `MaskBlendMode` 0 = sumar, 1 + `MaskValue=0` = restar, 1 + `MaskInverted=true` = intersectar), `add_brush_strokes` (más dabs a un `Mask/Paint` existente), `update_gradient_mask` (mueve/redimensiona una máscara linear o radial), `create_mask_batch` (la misma máscara local en 1–20 fotos), `set_mask_curves` (curva tonal local) y `edit_mask_point_colors` (rango de color).
+
+`add_local_adjustment` acepta también `mask_type="brush"` con `dabs=[{x,y}…]` y `radius`. Todas las escrituras de máscara pasan por el escritor guardado: valida la versión de Lightroom, relee y **revierte** si el cambio no se conservó.
+
+## Spots modernos
+`get_spots` lista también las entradas de `RetouchAreas` (Generative Remove): índice combinado, `source="retouch_areas"`, máscaras y dabs. `delete_spot` borra un area y `update_spot` acepta `params.opacity` sobre ella. En 16.0.1 Lightroom descarta los spots *creados* por el plugin (`add_spots` lo reporta honestamente); los existentes sí se pueden editar/borrar.
+
+## Organización
+- Colecciones: `remove_from_collection`, `delete_collection` (las fotos quedan en el catálogo), `organize_collection` (rating/bandera/etiqueta/keywords a TODA una colección, verificado por foto, hasta 5000), `get_smart_collection` y `update_smart_collection` (reglas y nombre).
+- Keywords: `rename_keyword`, `remove_keyword_subtree`, `auto_keyword` (deriva keywords de fecha/cámara/lente/ciudad con `dry_run`).
+- Metadatos: `batch_metadata` (incluye `rightsUsageTerms`, `creatorUrl`, `copyrightInfoUrl`, `altText`, `extendedDescription`), `set_gps` (con altitud opcional), `set_location` (campos IPTC de ubicación).
+- `set_ai_metadata` / `get_ai_metadata`: puntaje y motivo privados del plugin, no tocan IPTC ni keywords.
+
+## Lens Blur
+`get_lens_blur` / `set_lens_blur` (LrC 13.3+, Process Version 3+). Abre el panel con `revealPanel("lensBlurPanel")` y espera el cálculo de profundidad antes de escribir: sin eso el controlador ignora los valores.
+
 ## Evita
 - `reset_develop scope='all'` sin snapshot.
 - Dar un valor Kelvin a un archivo renderizado o una escala relativa a un RAW.
 - Presentar como hecho algo que una herramienta no devolvió.
+- Escribir una herramienta destructiva sin que el usuario haya confirmado.

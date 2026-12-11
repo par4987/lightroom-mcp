@@ -4,18 +4,18 @@ Este servidor trae **dos skills**. No son versiones de lo mismo ni se
 solapan: cubren necesidades distintas y se eligen según de dónde parte la
 tarea.
 
-| | `photo-edit-loop` | `photo-edit-advisor` |
+| | `photo-edit-loop` | `photo-analysis-expert` |
 | --- | --- | --- |
 | **Responde a** | "editá estas fotos" | "¿esto está roto? ¿hasta dónde puedo subirlo?" |
 | **Parte de** | Una foto que alguien quiere editar | Una medición del archivo |
 | **Termina en** | Una edición aplicada y verificada | Un número y una propuesta acotada |
 | **Necesita librerías** | No — solo instrucciones | Sí — `numpy` y `pillow` |
 | **Verifica** | Mirando el render (`get_photo_preview`) | Midiendo sobre un export a resolución completa |
-| **Invocable como** | `/lightroom-classic-ai:photo-edit-loop` | `/lightroom-classic-ai:photo-edit-advisor` |
+| **Invocable como** | `/lightroom-classic-ai:photo-edit-loop` | `/lightroom-classic-ai:photo-analysis-expert` |
 
 La regla práctica: si ya sabés qué querés cambiar, usá `photo-edit-loop`. Si
 no sabés cuánto se puede mover, o querés saber si un defecto es polvo,
-usá `photo-edit-advisor` primero.
+usá `photo-analysis-expert` primero.
 
 Ambas parten en modo **propose**: describen y esperan un sí. No aplican nada
 hasta que lo piden explícitamente.
@@ -164,9 +164,11 @@ lo pongas en el mismo aliento que la propuesta.
 
 ---
 
-## photo-edit-advisor
+## photo-analysis-expert
 
 ### Qué cubre
+
+Además de las mediciones de polvo y ruido (heredadas del advisor original), diagnostica la foto completa - exposición, color, composición - con evidencia etiquetada y entrega un plan de revelado con claves y valores de slider, aplicable por el MCP o a mano. Las referencias 01-07 cubren cada tema; la 06 lista las herramientas actuales del servidor.
 
 Dos mediciones que un agente **no puede hacer mirando una preview**: dónde está
 el polvo, y cuánto pueden subir las sombras antes de que el ruido rompa la
@@ -238,7 +240,7 @@ llamada del SDK — es solo UI. Decile a la persona dónde están los puntos y q
 lo corra. Para verificar después, re-exportar y correr la etapa 1 otra vez.
 
 No intentes leer posiciones de polvo desde `FilterList`: sus cajas son teselas
-de procesamiento, no puntos. Ver `reference/dust-attribution.md`.
+de procesamiento, no puntos. Ver `references/08-polvo-atribucion.md`.
 
 ### Ruido
 
@@ -271,7 +273,7 @@ medir. Decilo; no sustituyas una estimación del ISO.
 
 ```
 /lightroom-classic-ai:photo-edit-loop
-/lightroom-classic-ai:photo-edit-advisor
+/lightroom-classic-ai:photo-analysis-expert
 ```
 
 ### En lenguaje natural
@@ -344,8 +346,8 @@ Ambas skills son solo instrucciones: no hay hook que intercepte una llamada.
 Eso hace que **el texto sea el mecanismo**, y por eso tiene el mismo trato que
 un manifiesto:
 
-- `skills/photo-edit-loop/tests/test_skill_contract.py` — 13 tests
-- `skills/photo-edit-advisor/tests/test_skill_contract.py` — 39 tests
+- `skills/photo-edit-loop/tests/test_skill_contract.py` - 13 tests
+- `skills/photo-analysis-expert/tests/` - 48 tests (14 de contrato + 34 de polvo)
 
 Fallo si alguien ablanda un gate, quita `size_usable`, deja de nombrar las
 herramientas mutantes, o permite que el loop se coma al advisor.

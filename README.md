@@ -466,7 +466,7 @@ Estructura del repo:
 - `plugin/LightroomMCP.lrplugin/` — plugin Lua (handlers `Handler*.lua`, dispatcher en `PluginInfoProvider.lua`).
 - `examples/deepseek-harness/` — harness DeepSeek sin dependencias (MCP→function calling).
 - `examples/configs/` — configuraciones listas para Claude Desktop, Claude Code, clientes stdio genéricos y puente HTTP.
-- `skills/` — dos skills: `photo-edit-loop` (el ciclo editar→renderizar→mirar→corregir, con el gate de `size_usable`) y `photo-edit-advisor` (polvo de sensor vs lente y cuánto pueden subir las sombras antes de que el ruido rompa la foto). Se distribuyen con el plugin de Claude Code.
+- `skills/` — dos skills: `photo-edit-loop` (el ciclo editar→renderizar→mirar→corregir, con el gate de `size_usable`) y `photo-analysis-expert` (polvo de sensor vs lente y cuánto pueden subir las sombras antes de que el ruido rompa la foto). Se distribuyen con el plugin de Claude Code.
 - `server/scripts/sync-bundle.mjs` — copia plugin + harness + configs dentro de `server/dist/` al compilar, para que el paquete npm sea autosuficiente.
 - `scripts/run_lua_specs.py` — runner alternativo de los specs Lua (shim de busted sobre lupa) para entornos sin Lua.
 
@@ -485,9 +485,9 @@ sabés qué querés cambiar:
 | Skill | Para qué | Cuándo |
 | --- | --- | --- |
 | **`photo-edit-loop`** | El ciclo editar → renderizar → **mirar** → corregir → lote | "Subile la exposición", "aplicá este look a la carpeta" |
-| **`photo-edit-advisor`** | Medir polvo de sensor vs lente, y cuánto pueden subir las sombras antes de que el ruido rompa la foto | "Limpiá el polvo", "¿cuánto puedo subir las sombras?" |
+| **`photo-analysis-expert`** | Diagnosticar con medición (exposición, color, ruido, polvo de sensor vs lente, margen de sombras) y proponer o aplicar el plan de revelado | "¿Qué le pasa a esta foto?", "Limpiá el polvo", "¿Cuánto puedo subir las sombras?" |
 
-Ambas parten proponiendo y esperan un sí antes de aplicar nada.
+Las dos parten proponiendo y esperan un sí antes de aplicar nada.
 
 **Guía completa:** [GUIA-SKILLS.md](GUIA-SKILLS.md) — cuándo elegir cada una,
 el bucle paso a paso, la trampa de `size_usable`, cómo montar un lote, los
