@@ -693,6 +693,165 @@ function OrganizationHandler.batchMetadata(args)
 end
 
 -- =====================================================================
+-- auto_keyword -- keywords derived from each photo's own metadata
+-- =====================================================================
+--
+-- The values are the photo's own facts (capture date, camera, lens, city,
+-- country), so re-running it is safe: createKeyword with returnExisting=true
+-- reuses the node and addKeyword is a no-op for an existing assignment.
+
+local AUTO_KEYWORD_SOURCES = { date = true, camera = true, lens = true, location = true }
+
+-- Raw dateTimeOriginal is Cocoa seconds (Lightroom epoch). LrDate is imported
+-- lazily so catalog-only specs do not need a mock for it.
+local function dateKeyword(raw)
+    if type(raw) == "number" then
+        local imported, LrDate = pcall(import, 'LrDate')
+        if imported and LrDate and type(LrDate.timeToComponents) == "function" then
+            local ok, components = pcall(LrDate.timeToComponents, raw)
+            if ok and type(components) == "table" and components.year then
+                return string.format("%04d-%02d-%02d",
+                    components.year, components.month or 1, components.day or 1)
+            end
+        end
+        return nil
+    end
+    -- Some formats (and specs) hand a string instead.
+    local y, m, d = tostring(raw):match("(%d%d%d%d)[-/:](%d%d)[-/:](%d%d)")
+    if y then return string.format("%s-%s-%s", y, m, d) end
+    return nil
+end
+
+function OrganizationHandler.autoKeyword(args)
+    args = args or {}
+    if not args.photo_ids or #args.photo_ids == 0 then
+        error("photo_ids is required")
+    end
+
+    local sources = args.sources or { "date", "camera" }
+    if type(sources) ~= "table" or #sources == 0 then
+        error("sources must be a non-empty array")
+    end
+    for _, source in ipairs(sources) do
+        if not AUTO_KEYWORD_SOURCES[source] then
+            error("sources must contain only: date, camera, lens, location")
+        end
+    end
+    local wanted = {}
+    for _, source in ipairs(sources) do wanted[source] = true end
+
+    local parentName = args.parent
+    if parentName ~= nil and (type(parentName) ~= "string" or parentName == "") then
+        error("parent must be a non-empty string")
+    end
+    if args.dry_run ~= nil and type(args.dry_run) ~= "boolean" then
+        error("dry_run must be a boolean")
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local planned, missing = {}, {}
+
+    catalog:withReadAccessDo(function()
+        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
+            local photo = entry.photo
+            if not photo then
+                missing[#missing + 1] = tostring(entry.id)
+            else
+                local keywords, skipped = {}, {}
+                if wanted.date then
+                    local keyword = dateKeyword(photo:getRawMetadata('dateTimeOriginal'))
+                    if keyword then keywords[#keywords + 1] = keyword else skipped[#skipped + 1] = "date" end
+                end
+                if wanted.camera then
+                    local camera = photo:getFormattedMetadata('cameraModel')
+                    if type(camera) == "string" and camera ~= "" then keywords[#keywords + 1] = camera
+                    else skipped[#skipped + 1] = "camera" end
+                end
+                if wanted.lens then
+                    local lens = photo:getFormattedMetadata('lens')
+                    if type(lens) == "string" and lens ~= "" then keywords[#keywords + 1] = lens
+                    else skipped[#skipped + 1] = "lens" end
+                end
+                if wanted.location then
+                    local city = photo:getFormattedMetadata('city')
+                    local country = photo:getFormattedMetadata('country')
+                    local any = false
+                    if type(city) == "string" and city ~= "" then keywords[#keywords + 1] = city; any = true end
+                    if type(country) == "string" and country ~= "" then keywords[#keywords + 1] = country; any = true end
+                    if not any then skipped[#skipped + 1] = "location" end
+                end
+                planned[#planned + 1] = {
+                    photo = photo,
+                    id = tostring(entry.id),
+                    keywords = keywords,
+                    -- Why a requested source produced nothing (e.g. a localized
+                    -- date string the parser will not guess at).
+                    skipped = (#skipped > 0) and skipped or nil,
+                }
+            end
+        end
+    end)
+
+    if args.dry_run == true then
+        return {
+            success = true,
+            dry_run = true,
+            planned = planned,
+            missing = missing,
+            parent = parentName,
+        }
+    end
+
+    local added = 0
+    catalog:withWriteAccessDo("Auto Keyword", function()
+        local parent = nil
+        if parentName then
+            parent = catalog:createKeyword(parentName, {}, true, nil, true)
+        end
+        local objects = {}
+        for _, entry in ipairs(planned) do
+            for _, name in ipairs(entry.keywords) do
+                local full = (parentName and (parentName .. "|") or "") .. name
+                if not objects[full] then
+                    objects[full] = catalog:createKeyword(name, {}, true, parent, true)
+                end
+                entry.photo:addKeyword(objects[full])
+                added = added + 1
+            end
+        end
+    end)
+
+    -- Verify per photo: every planned keyword must read back.
+    local updated, mismatches = 0, {}
+    catalog:withReadAccessDo(function()
+        for _, entry in ipairs(planned) do
+            local present = {}
+            for _, keyword in ipairs(entry.photo:getRawMetadata('keywords') or {}) do
+                present[keyword:getName()] = true
+            end
+            local missingKeywords = {}
+            for _, name in ipairs(entry.keywords) do
+                if not present[name] then missingKeywords[#missingKeywords + 1] = name end
+            end
+            if #missingKeywords == 0 then updated = updated + 1
+            else mismatches[#mismatches + 1] = { id = entry.id, keywords = missingKeywords } end
+        end
+    end)
+
+    Log.info(string.format("autoKeyword: %d photo(s), %d keyword assignment(s)", updated, added))
+    return {
+        success = #mismatches == 0,
+        updated = updated,
+        keywords_added = added,
+        parent = parentName,
+        missing = missing,
+        mismatching = #mismatches > 0 and mismatches or nil,
+        message = string.format("Tagged %d photo(s) with %d keyword assignment(s)",
+            updated, added),
+    }
+end
+
+-- =====================================================================
 -- rotate_photo — 90-degree rotation, batch
 -- =====================================================================
 --

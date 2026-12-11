@@ -153,6 +153,26 @@ function ExportPresets.list(folderFilter)
     return presets, diagnostics
 end
 
+-- Settings export_photos can take from a saved preset. Only the ones whose
+-- export-session key names are already proven by our own export code: the
+-- rest of the preset file stays informational rather than guessed at.
+local VALUE_FIELDS = {
+    "format", "jpeg_quality", "jpeg_limitSize", "jpeg_useLimitSize",
+    "size_doConstrain", "size_maxWidth", "size_maxHeight",
+    "export_colorSpace", "export_useSubfolder", "collisionHandling",
+}
+
+function ExportPresets.readSettings(file)
+    local ok, content = pcall(LrFileUtils.readFile, file)
+    if not ok or type(content) ~= "string" then return nil end
+    local settings = {}
+    for _, name in ipairs(VALUE_FIELDS) do
+        local value = field(content, name)
+        if value ~= nil then settings[name] = value end
+    end
+    return settings
+end
+
 ExportPresets.parsePreset = parsePreset
 ExportPresets.parseValue = parseValue
 

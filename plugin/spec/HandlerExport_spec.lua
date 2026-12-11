@@ -18,12 +18,24 @@ local function setup(opts)
             fs[p] = "directory"
             return true
         end,
+        -- Real shape: an ITERATOR, not a table.
+        directoryEntries = function(path)
+            local list = (opts.directoryEntries and opts.directoryEntries[path]) or {}
+            local index = 0
+            return function()
+                index = index + 1
+                return list[index]
+            end
+        end,
+        readFile = function(path)
+            return opts.fileContents and opts.fileContents[path]
+        end,
     }
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
         LrFileUtils = fileUtils,
-        LrPathUtils = {},
+        LrPathUtils = opts.pathUtils or {},
         LrExportSession = function(args)
             table.insert(exportSessionCalls, args)
             return {
@@ -32,6 +44,9 @@ local function setup(opts)
         end,
     })
     package.loaded.HandlerExport = nil
+    -- ExportPresets captures LrFileUtils/LrPathUtils at load time; another
+    -- spec may have loaded it with a different mock tree.
+    package.loaded.ExportPresets = nil
     return catalog, require 'HandlerExport', exportSessionCalls, mkdirCalls
 end
 
@@ -194,6 +209,88 @@ describe("HandlerExport.exportPhotos", function()
         assert.has_error(function()
             Handler.exportPhotos({ photo_ids = { "1" }, destination = "/nope" })
         end, "Destination folder does not exist and could not be created: /nope")
+    end)
+end)
+
+describe("HandlerExport.exportPhotos with a saved preset", function()
+    local ROOT = "HOME/AppData/Roaming/Adobe/Lightroom/Export Presets"
+    local PRESET = ROOT .. "/Mios/Instagram.lrtemplate"
+
+    local PRESET_TEXT = [[
+s = {
+	internalName = "Instagram",
+	type = "Export",
+	value = {
+		exportServiceProvider = "com.adobe.ag.export.file",
+		format = "JPEG",
+		jpeg_quality = 72,
+		jpeg_useLimitSize = true,
+		jpeg_limitSize = 1600,
+		export_useSubfolder = true,
+		collisionHandling = "ask",
+		export_colorSpace = "AdobeRGB",
+	},
+}
+]]
+
+    local function presetSetup(opts)
+        opts = opts or {}
+        return setup({
+            photos = { helper.fakePhoto({ id = "1", path = "/a.jpg" }) },
+            fs = {
+                [ROOT] = "directory",
+                [ROOT .. "/Mios"] = "directory",
+                [PRESET] = "file",
+            },
+            pathUtils = {
+                getStandardFilePath = function() return "HOME" end,
+                child = function(parent, name) return parent .. "/" .. name end,
+            },
+            directoryEntries = { [ROOT] = { "Mios" }, [ROOT .. "/Mios"] = { "Instagram.lrtemplate" } },
+            fileContents = opts.fileContents or { [PRESET] = PRESET_TEXT },
+        })
+    end
+
+    it("takes format, quality, size, subfolder and collision handling from it", function()
+        local _, Handler, sessions = presetSetup()
+
+        local r = Handler.exportPhotos({
+            photo_ids = { "1" }, destination = "/out", preset_name = "instagram",
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal("Instagram", r.preset)
+        local settings = sessions[1].exportSettings
+        assert.are.equal("JPEG", settings.LR_format)
+        assert.are.equal(72, settings.LR_jpeg_quality)
+        assert.is_true(settings.LR_size_doConstrain)
+        assert.are.equal(1600, settings.LR_size_maxWidth)
+        assert.is_true(settings.LR_export_useSubfolder)
+        assert.are.equal("AdobeRGB", settings.LR_export_colorSpace)
+        -- "ask" would open a modal that hangs the bridge: mapped to rename.
+        assert.are.equal("rename", settings.LR_collisionHandling)
+    end)
+
+    it("lets explicit arguments win over the preset", function()
+        local _, Handler, sessions = presetSetup()
+
+        Handler.exportPhotos({
+            photo_ids = { "1" }, destination = "/out", preset_name = "Instagram",
+            format = "png", quality = 50, width = 800, on_existing = "skip",
+        })
+
+        local settings = sessions[1].exportSettings
+        assert.are.equal("PNG", settings.LR_format)
+        assert.are.equal(50, settings.LR_jpeg_quality)
+        assert.are.equal(800, settings.LR_size_maxWidth)
+        assert.are.equal("skip", settings.LR_collisionHandling)
+    end)
+
+    it("fails when the preset does not exist", function()
+        local _, Handler = presetSetup()
+        assert.has_error(function()
+            Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", preset_name = "Nope" })
+        end, "Export preset not found: Nope (list_export_presets shows the saved names)")
     end)
 end)
 

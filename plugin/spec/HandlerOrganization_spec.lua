@@ -706,6 +706,76 @@ describe("HandlerOrganization.batchMetadata", function()
     end)
 end)
 
+describe("HandlerOrganization.autoKeyword", function()
+    -- Real keyword objects land in meta.keywords so the read-back verification
+    -- sees them (the default fake only records __addedKeywords).
+    local function taggable(meta)
+        local photo = helper.fakePhoto(meta)
+        photo.addKeyword = function(_, keyword)
+            photo.__meta.keywords = photo.__meta.keywords or {}
+            table.insert(photo.__meta.keywords, keyword)
+        end
+        return photo
+    end
+
+    it("derives date and camera keywords and verifies them", function()
+        local p1 = taggable({
+            id = "1", cameraModel = "Nikon D850", dateTimeOriginal = "2023-12-16 08:47:51",
+        })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.autoKeyword({ photo_ids = { "1" } })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.updated)
+        assert.are.equal(2, r.keywords_added)
+        local names = {}
+        for _, keyword in ipairs(p1.getRawMetadata(p1, "keywords")) do names[#names + 1] = keyword:getName() end
+        table.sort(names)
+        assert.are.same({ "2023-12-16", "Nikon D850" }, names)
+    end)
+
+    it("nests under a parent and reads lens and location when asked", function()
+        local p1 = taggable({
+            id = "1", lens = "Nikkor 50mm", city = "Salta", country = "Argentina",
+        })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.autoKeyword({
+            photo_ids = { "1" }, sources = { "lens", "location" }, parent = "Auto",
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(3, r.keywords_added)
+        assert.are.equal("Auto", r.parent)
+    end)
+
+    it("dry_run returns the plan without writing", function()
+        local p1 = taggable({ id = "1", cameraModel = "X-T5" })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.autoKeyword({ photo_ids = { "1" }, dry_run = true })
+
+        assert.is_true(r.dry_run)
+        assert.are.equal(1, #r.planned)
+        assert.is_nil(p1.getRawMetadata(p1, "keywords"))
+        -- No capture date on this fake: the plan says why the source was skipped
+        -- instead of silently dropping it.
+        assert.are.same({ "date" }, r.planned[1].skipped)
+    end)
+
+    it("validates sources, parent and photo_ids", function()
+        local _, Handler = setup({})
+        assert.has_error(function()
+            Handler.autoKeyword({ photo_ids = { "1" }, sources = { "exif" } })
+        end, "sources must contain only: date, camera, lens, location")
+        assert.has_error(function()
+            Handler.autoKeyword({ photo_ids = { "1" }, parent = "" })
+        end, "parent must be a non-empty string")
+        assert.has_error(function() Handler.autoKeyword({}) end, "photo_ids is required")
+    end)
+end)
+
 describe("HandlerOrganization.rotatePhoto", function()
     it("rotates each photo left or right", function()
         local p1 = helper.fakePhoto({ id = "1", fileName = "a.jpg" })

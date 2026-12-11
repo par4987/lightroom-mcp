@@ -339,6 +339,10 @@
       "description": "Detach a keyword subtree from photos."
     },
     {
+      "name": "auto_keyword",
+      "description": "Tag photos with keywords from their own metadata."
+    },
+    {
       "name": "delete_masks",
       "description": "Delete several masks from a photo in one guarded write."
     },
@@ -365,6 +369,10 @@
     {
       "name": "get_photo_previews",
       "description": "Render and attach previews for several photos at once."
+    },
+    {
+      "name": "rank_by_sharpness",
+      "description": "Rank a burst by measured sharpness, optionally starring."
     },
     {
       "name": "update_gradient_mask",

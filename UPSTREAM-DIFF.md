@@ -18,16 +18,16 @@ Conclusión: el conector oficial es un **complemento** para Firefly, Stock, Expr
 
 Lo que sí pasó en Classic mientras tanto: **LrC 16.0** (2026-11-10) añadió Glow, Vectorscope, Color Grading dentro de máscaras, máscaras de profundidad generadas, blemish removal, filtros de importación y limpieza de historial. El SDK sigue siendo Lua y las develop settings siguen marcadas como *experimental*. En 15.6 Adobe corrigió una race condition entre `photo:applyDevelopPreset()` y `catalog:updateAISettings()`, que afecta directamente a nuestro flujo de presets con AI masks.
 
-## Inventario: 91 contra 72 herramientas
+## Inventario: 93 contra 72 herramientas
 
 Método: descarga de `server/src/tool-contracts.ts` de `main` y extracción de todos los `name:`; comparación de conjuntos. No es una estimación.
 
 | | Cantidad |
 | --- | --- |
-| Herramientas en nuestro fork | **91** |
+| Herramientas en nuestro fork | **93** |
 | Herramientas en upstream v0.27.0 | **72** |
 | Compartidas (mismo nombre) | **59** |
-| Solo en nuestro fork | **32** |
+| Solo en nuestro fork | **34** |
 | Solo en upstream | **13** |
 
 (Actualizado el 2026-11-29: `get_photo_stats`, `find_duplicate_groups` y `summarize_develop_settings` pasaron de "solo upstream" a compartidas.)
@@ -181,11 +181,18 @@ Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real so
 - **IPTC de texto y etiqueta de color**: no hay una vía alternativa en el SDK. El upstream (`HandlerMetadata.setMetadata`) y los demás proyectos usan `photo:setRawMetadata`, la misma llamada que en LrC 16.0.1 devuelve `Unknown key` o descarta el valor. No es algo que un plugin pueda sortear.
 - **Lens Blur**: resuelto en este proyecto (ver más arriba).
 
+**Decimoctavo lote (2026-12-11, 93 herramientas):** tres de las cuatro mejoras propuestas.
+
+- `rank_by_sharpness`: ordena hasta 20 fotos por nitidez medida (pipeline de `get_photo_stats`) y, con `apply_ratings`, marca 5★ a la mejor y 1★ al resto. La política vive en el servidor; las escrituras pasan por la acción `set_rating` que usaría un agente. Validado en vivo (2 fotos ordenadas).
+- `auto_keyword`: deriva keywords de los propios metadatos (fecha, cámara, lente, ciudad/país) con `dry_run`, padre opcional y verificación. En vivo derivó `ILCE-6100`; la fecha se omite cuando el valor raw llega como texto localizado y el plan lo informa en `skipped`.
+- `export_photos` acepta `preset_name`/`preset_folder`: el preset aporta formato, calidad, límite de tamaño, espacio de color, subcarpeta y manejo de colisiones (su "ask" se convierte en rename para no abrir un modal); los argumentos explícitos mandan. Validado en vivo exportando con el preset Instagram (subcarpeta del preset + JPEG 6000x4000).
+- `compare_with_snapshot`: **no implementable**. `getDevelopSnapshots()` solo expone `snapshotID`, `name` e `id_global`: los ajustes de una instantánea no se pueden leer sin aplicarla. Comparar requeriría aplicarla a la foto del usuario y revertir con undo, o crear y borrar una copia virtual: ambos riesgosos, así que se descarta con motivo.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **566 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **573 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

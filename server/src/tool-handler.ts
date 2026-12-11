@@ -5,6 +5,7 @@ import { outputSchemaFor } from "./tool-contracts.js";
 import { getPhotoStats } from "./photo-stats.js";
 import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups.js";
 import { getPhotoPreviews } from "./photo-previews.js";
+import { rankBySharpness, type RankArgs } from "./sharpness-rank.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -210,6 +211,17 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           content.push({ type: "image", data: image.data, mimeType: "image/jpeg" });
         }
         return outputSchemaFor(name) ? { content, structuredContent: summary } : { content };
+      }
+
+      // Ranking composes the stats pipeline and, optionally, the rating
+      // action: the ordering policy lives in the server, the writes go
+      // through the same plugin actions an agent would call.
+      if (name === "rank_by_sharpness") {
+        const result = await rankBySharpness(deps.dispatcher, args as RankArgs);
+        const content: ToolContentBlock[] = [
+          { type: "text", text: JSON.stringify(result, null, 2) },
+        ];
+        return outputSchemaFor(name) ? { content, structuredContent: result } : { content };
       }
 
       // These two do their pixel work HERE, not in the plugin: Lightroom

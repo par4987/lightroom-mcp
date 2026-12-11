@@ -83,11 +83,45 @@ function ExportHandler.exportPhotos(args)
         error("No photos found to export")
     end
 
+    -- A saved export preset supplies defaults; explicit arguments win.
+    local presetSettings, presetTitle
+    if args.preset_name ~= nil then
+        if type(args.preset_name) ~= "string" or args.preset_name == "" then
+            error("preset_name must be a non-empty string")
+        end
+        local matches = {}
+        for _, preset in ipairs(ExportPresets.list(args.preset_folder)) do
+            if preset.title and preset.title:lower() == args.preset_name:lower() then
+                matches[#matches + 1] = preset
+            end
+        end
+        if #matches == 0 then
+            error("Export preset not found: " .. args.preset_name
+                .. " (list_export_presets shows the saved names)")
+        end
+        if #matches > 1 then
+            error("Export preset name is ambiguous: " .. args.preset_name .. " (use preset_folder)")
+        end
+        if not matches[1].usable then
+            error("That export preset cannot write to disk: " .. tostring(matches[1].unusable_reason))
+        end
+        presetTitle = matches[1].title
+        presetSettings = ExportPresets.readSettings(matches[1].file) or {}
+    end
+
     -- destinationType=specificFolder makes LR honour
     -- LR_export_destinationPathPrefix; sourceFolder ignores it and
     -- writes next to the original. LR_format is set in the
     -- format-specific block below.
-    local collisionHandling = args.on_existing or DEFAULT_COLLISION_HANDLING
+    local collisionHandling = args.on_existing
+        or (presetSettings and presetSettings.collisionHandling)
+        or DEFAULT_COLLISION_HANDLING
+    -- A PRESET's "ask" opens a modal that would hang the bridge: never
+    -- prompt. An explicit on_existing="ask" is still rejected below, because
+    -- that one is the caller's mistake and deserves an error.
+    if args.on_existing == nil and collisionHandling == "ask" then
+        collisionHandling = "rename"
+    end
     if not COLLISION_HANDLING[collisionHandling] then
         error("on_existing must be one of: rename, overwrite, skip")
     end
@@ -95,8 +129,10 @@ function ExportHandler.exportPhotos(args)
     local exportSettings = {
         LR_export_destinationType = 'specificFolder',
         LR_export_destinationPathPrefix = args.destination,
-        LR_export_useSubfolder = false,
-        LR_jpeg_quality = args.quality or 90,
+        LR_export_useSubfolder = (presetSettings and presetSettings.export_useSubfolder == true) or false,
+        LR_jpeg_quality = args.quality
+            or (presetSettings and tonumber(presetSettings.jpeg_quality))
+            or 90,
         LR_collisionHandling = COLLISION_HANDLING[collisionHandling],
     }
 
@@ -106,10 +142,21 @@ function ExportHandler.exportPhotos(args)
         exportSettings.LR_size_maxWidth = args.width
         exportSettings.LR_size_maxHeight = args.height
         exportSettings.LR_size_resizeType = 'longEdge'
+    elseif presetSettings and presetSettings.jpeg_useLimitSize == true
+        and tonumber(presetSettings.jpeg_limitSize) then
+        -- The preset's "limit to N pixels" resizes the long edge.
+        local limit = tonumber(presetSettings.jpeg_limitSize)
+        exportSettings.LR_size_doConstrain = true
+        exportSettings.LR_size_resizeType = 'longEdge'
+        exportSettings.LR_size_maxWidth = limit
+        exportSettings.LR_size_maxHeight = limit
     end
 
-    -- Handle different formats
+    -- Handle different formats (the preset's format is the default)
     local requestedFormat = args.format
+    if requestedFormat == nil and presetSettings and type(presetSettings.format) == "string" then
+        requestedFormat = presetSettings.format:lower()
+    end
     if requestedFormat ~= nil and type(requestedFormat) ~= "string" then
         error("format must be one of: jpeg, png, tiff, original")
     end
@@ -125,6 +172,10 @@ function ExportHandler.exportPhotos(args)
         exportSettings.LR_export_colorSpace = 'sRGB'
     elseif resolvedFormat == 'TIFF' then
         exportSettings.LR_tiff_compressionMethod = 'compressionMethod_LZW'
+    end
+    if presetSettings and type(presetSettings.export_colorSpace) == "string"
+        and presetSettings.export_colorSpace ~= "" then
+        exportSettings.LR_export_colorSpace = presetSettings.export_colorSpace
     end
 
     -- Watermarking: the export dialog's Watermarking section binds a table
@@ -169,6 +220,10 @@ function ExportHandler.exportPhotos(args)
     if args.watermark then
         result.watermark = args.watermark
         result.message = result.message .. string.format(" with watermark '%s'", args.watermark)
+    end
+    if presetTitle then
+        result.preset = presetTitle
+        result.message = result.message .. string.format(" using preset '%s'", presetTitle)
     end
 
     return result

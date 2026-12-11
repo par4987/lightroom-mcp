@@ -239,6 +239,10 @@ local DISPATCH = {
     get_photo_preview = HandlerPreview.getPhotoPreview,
     get_photo_stats = HandlerPreview.getPhotoStats,
     get_photo_previews = HandlerPreview.getPhotoPreviews,
+    -- Server-orchestrated: the server never sends this action as a whole (it
+    -- ranks from per-photo get_photo_stats calls), but every contract has a
+    -- dispatch entry, and if it were called it would render one photo.
+    rank_by_sharpness = HandlerPreview.getPhotoStats,
     find_duplicate_groups = HandlerPreview.findDuplicateGroups,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_develop_settings = HandlerDevelop.getDevelopSettings,
@@ -278,6 +282,7 @@ local DISPATCH = {
     get_folder_photos = HandlerCatalog.getFolderPhotos,
     rename_keyword = HandlerCatalog.renameKeyword,
     remove_keyword_subtree = HandlerCatalog.removeKeywordSubtree,
+    auto_keyword = HandlerOrganization.autoKeyword,
     -- Mask batch: removal by list and inversion, through the guarded writer.
     delete_masks = HandlerAIMasks.deleteMasks,
     invert_mask = HandlerAIMasks.invertMask,

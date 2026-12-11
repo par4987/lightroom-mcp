@@ -124,6 +124,21 @@ const OUTPUT_SCHEMAS: Record<string, Tool["outputSchema"]> = {
     },
     required: ["success", "masks", "count"],
   },
+  rank_by_sharpness: {
+    type: "object",
+    properties: {
+      results: {
+        type: "array",
+        description: "One row per requested photo: rank (1 = sharpest), sharpness, luminance/clipping, or an error.",
+        items: { type: "object" },
+      },
+      ranked: { type: "number" },
+      complete: { type: "boolean" },
+      remaining_ids: { type: "array", items: { oneOf: [{ type: "string" }, { type: "number" }] } },
+      ratings_applied: { type: "boolean" },
+    },
+    required: ["results", "ranked", "complete"],
+  },
   get_photo_previews: {
     type: "object",
     properties: {
@@ -320,6 +335,7 @@ const MUTATING_TOOLS = [
   "update_smart_collection",
   "rename_keyword",
   "remove_keyword_subtree",
+  "auto_keyword",
   "delete_masks",
   "invert_mask",
   "update_spot",
@@ -331,6 +347,9 @@ const MUTATING_TOOLS = [
   "set_mask_curves",
   "edit_mask_point_colors",
   "set_lens_blur",
+  // Writes only when apply_ratings is set, but a tool that CAN write is not
+  // read-only.
+  "rank_by_sharpness",
 ] as const;
 
 /**
@@ -795,6 +814,17 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minLength: 1,
           description:
             "Name of a Lightroom watermark preset to apply (list exact names with list_watermarks). Not valid with format 'original'.",
+        },
+        preset_name: {
+          type: "string",
+          minLength: 1,
+          description:
+            "Saved export preset (from list_export_presets) used as defaults. Explicit arguments win. Only its format, quality, size limit, color space, subfolder flag and collision handling are applied.",
+        },
+        preset_folder: {
+          type: "string",
+          minLength: 1,
+          description: "Preset folder, to disambiguate a repeated preset name",
         },
       },
       required: ["photo_ids", "destination"],
@@ -2122,6 +2152,29 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "auto_keyword",
+    luaHandler: "HandlerOrganization.autoKeyword",
+    description:
+      "Tag photos with keywords derived from their own metadata: capture date (YYYY-MM-DD), camera model, lens, and city/country from IPTC. Choose the sources (default date + camera) and optionally nest everything under one parent keyword (e.g. 'Auto'). Re-running is safe: existing keywords are reused and assignments are no-ops. dry_run returns the plan without writing. Verifies every assignment by reading it back.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        sources: {
+          type: "array",
+          items: { type: "string", enum: ["date", "camera", "lens", "location"] },
+          minItems: 1,
+          uniqueItems: true,
+          description: "Which metadata to turn into keywords (default date + camera)",
+        },
+        parent: { type: "string", minLength: 1, description: "Optional parent keyword to nest under" },
+        dry_run: { type: "boolean", description: "Return the plan without writing (default false)" },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
     name: "remove_keyword_subtree",
     luaHandler: "HandlerCatalog.removeKeywordSubtree",
     description:
@@ -2308,6 +2361,30 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minItems: 1,
           maxItems: 20,
           description: "Between 1 and 20 photo IDs or file paths, in result order",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "rank_by_sharpness",
+    luaHandler: "HandlerPreview.getPhotoStats",
+    description:
+      "Rank up to 20 photos by measured sharpness (Laplacian variance of the rendered preview) -- a burst-culling aid: sharpness is only comparable within one scene, not across different photographs. Per-photo errors do not fail the batch. With apply_ratings=true the sharpest frame gets 5 stars and the rest 1 star. Read-only unless apply_ratings is set. At the time limit it returns complete=false and remaining_ids.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 20,
+          description: "Between 1 and 20 photo IDs or paths",
+        },
+        apply_ratings: {
+          type: "boolean",
+          description: "Also write the stars (best 5, rest 1) through set_rating (default false)",
         },
       },
       required: ["photo_ids"],
