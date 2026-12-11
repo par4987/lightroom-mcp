@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@pired/lightroom-mcp@3.5.0"
+        "@pired/lightroom-mcp@3.6.0"
       ],
       "env": {
         "LIGHTROOM_MCP_REQUEST_PORT": "58763",

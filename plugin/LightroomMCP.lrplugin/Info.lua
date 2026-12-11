@@ -7,7 +7,7 @@ return {
 
     LrPluginInfoUrl = "https://github.com/par4987/lightroom-mcp",
 
-    VERSION = { major=3, minor=5, revision=0, build=0 },
+    VERSION = { major=3, minor=6, revision=0, build=0 },
 
     LrPluginInfoProvider = 'PluginInfoProvider.lua',
     LrInitPlugin = 'PluginInit.lua',
