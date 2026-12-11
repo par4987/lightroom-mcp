@@ -647,6 +647,48 @@ describe("HandlerOrganization.batchMetadata", function()
         assert.are.equal("Salta", p1.getRawMetadata(p1, "city"))
     end)
 
+    it("writes the extended fields under their real SDK keys", function()
+        local p1 = helper.fakePhoto({ id = "1", fileName = "a.jpg" })
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.batchMetadata({
+            photo_ids = { "1" },
+            metadata = {
+                rightsUsageTerms = "CC-BY",
+                creatorUrl = "https://example.com",
+                copyrightInfoUrl = "https://example.com/license",
+                altText = "Un perro en la playa",
+                extendedDescription = "Un perro marrón corriendo al atardecer",
+            },
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal("Un perro en la playa", p1.getRawMetadata(p1, "altTextAccessibility"))
+        assert.are.equal("Un perro marrón corriendo al atardecer", p1.getRawMetadata(p1, "extDescrAccessibility"))
+        assert.are.equal("CC-BY", p1.getRawMetadata(p1, "rightsUsageTerms"))
+        assert.are.equal("https://example.com", p1.getRawMetadata(p1, "creatorUrl"))
+        assert.are.equal("https://example.com/license", p1.getRawMetadata(p1, "copyrightInfoUrl"))
+    end)
+
+    it("reports a field it cannot read back as unsupported instead of a mismatch", function()
+        local p1 = helper.fakePhoto({ id = "1", fileName = "a.jpg" })
+        local raw = p1.getRawMetadata
+        p1.getRawMetadata = function(self, key)
+            if key == "altTextAccessibility" then error("Unknown key: " .. key) end
+            return raw(self, key)
+        end
+        local _, Handler = setup({ photos = { p1 } })
+
+        local r = Handler.batchMetadata({
+            photo_ids = { "1" },
+            metadata = { altText = "texto", title = "Titulo" },
+        })
+
+        assert.is_true(r.success)
+        assert.are.same({ "altText" }, r.unsupported)
+        assert.is_not_nil(r.message:find("Not verifiable", 1, true))
+    end)
+
     it("rejects unsupported fields and non-string values", function()
         local _, Handler = setup({})
         assert.has_error(function()
@@ -844,6 +886,41 @@ describe("HandlerOrganization.removeFromCatalog", function()
         assert.are.equal(survivor, catalog.getTargetPhoto())
         assert.are.same({ survivor }, catalog.getTargetPhotos())
         assert.is_nil(catalog.findPhotoByLocalIdentifier(catalog, "1"))
+    end)
+
+    it("refuses a path shared by a master and its copies", function()
+        -- One path, two catalog entries: resolving by path would silently pick
+        -- one of them, so the caller must use numeric ids.
+        local master = helper.fakePhoto({ id = "1", path = "/photos/a.jpg" })
+        local copy = helper.fakePhoto({ id = "2", path = "/photos/a.jpg" })
+        local catalog, Handler = setup({ photos = { master, copy } })
+        local ui = catalog.__ui
+
+        assert.has_error(function()
+            Handler.removeFromCatalog({ photo_ids = { "/photos/a.jpg" }, confirm = true })
+        end, "is a path shared by 2 photos")
+
+        assert.are.equal(0, #ui.executes)
+    end)
+
+    it("removes a photo once when it arrives by id and by path", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/photos/a.jpg" })
+        local catalog
+        local catalogOut, Handler = setup({
+            photos = { p1 },
+            onExecute = function() catalog.__removePhotos(catalog, { p1 }) end,
+        })
+        catalog = catalogOut
+        _G.WIN_ENV = true
+        stubRemoveResult("keys-sent")
+
+        local r = Handler.removeFromCatalog({
+            photo_ids = { "1", "/photos/a.jpg" }, confirm = true,
+        })
+
+        assert.is_true(r.success)
+        assert.are.equal(1, r.requested)
+        assert.are.equal(1, r.duplicates_ignored)
     end)
 
     it("restores the view and reports the original error when the helper fails", function()

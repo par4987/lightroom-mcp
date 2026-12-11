@@ -142,7 +142,7 @@ for _, key in ipairs({
     -- IPTC content / location / rights
     "title", "caption", "headline", "location", "city", "stateProvince",
     "country", "isoCountryCode", "creator", "copyright", "copyrightState",
-    "rightsUsageTerms",
+    "rightsUsageTerms", "creatorUrl", "copyrightInfoUrl",
     -- Accessibility (SDK 13.2+)
     "altTextAccessibility", "extDescrAccessibility",
 }) do

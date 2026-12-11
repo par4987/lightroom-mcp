@@ -175,11 +175,17 @@ Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real so
 
 **Decimoséptimo lote (2026-12-10, 89 herramientas):** `list_export_presets`, el único de la columna "falta" que se podía resolver sin la UI. Nuevo `ExportPresets.lua`: recorre la carpeta de presets exportación del usuario y parsea los `.lrtemplate` como TEXTO (nunca se ejecutan; su formato es Lua tolerante con `ZSTR`), extrayendo título, carpeta, formato, calidad, tamaño, patrón de nombre y destino, y marcando `usable` solo para exportaciones a disco duro. Dos bugs encontrados en vivo: `LrFileUtils.directoryEntries` devuelve un ITERADOR (no una tabla) -- nuestro propio `pruneOldPreviews` también lo asumía mal -- y una herramienta de solo lectura que devuelve vacío sin explicación es indistinguible de "no hay presets", así que ahora devuelve `diagnostics` (raíces probadas, raíz usada, archivos vistos) cuando no lista nada. Validado en vivo: 9 presets reales de esta instalación.
 
+**Revisión cruzada de lo bloqueado (2026-12-11):** se revisaron los otros MCP para ver si resolvieron lo que acá está bloqueado.
+
+- **Creación de spots**: `fadedDexofan/lightroom-agent` sí crea spots Remove/Heal, pero no con una API mágica: agrega una entrada a `RetouchAreas` con los `pm_*` digests CALCULADOS por ellos mismos (`spots/GuardedSpotWrite.lua` son ~36 KB con `ImageFrame`, remapeo y verificación). También documentan qué formato admite qué: Heal en RAW/DNG/JPEG, Remove y generativo solo RAW/DNG. Reimplementar ese cálculo de digests no es un port razonable y queda fuera de alcance; nuestro `delete_spot`/`update_spot` sobre áreas existentes sí funcionan.
+- **IPTC de texto y etiqueta de color**: no hay una vía alternativa en el SDK. El upstream (`HandlerMetadata.setMetadata`) y los demás proyectos usan `photo:setRawMetadata`, la misma llamada que en LrC 16.0.1 devuelve `Unknown key` o descarta el valor. No es algo que un plugin pueda sortear.
+- **Lens Blur**: resuelto en este proyecto (ver más arriba).
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **562 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **566 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

@@ -2536,7 +2536,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "batch_metadata",
     luaHandler: "HandlerOrganization.batchMetadata",
     description:
-      "Set IPTC text metadata (title, caption, headline, location, city, stateProvince, country, isoCountryCode, creator, copyright) on many photos at once; a null value clears the field. Verified per photo by reading every field back.",
+      "Set IPTC text metadata on many photos at once: title, caption, headline, location, city, stateProvince, country, isoCountryCode, creator, copyright, rightsUsageTerms, creatorUrl, copyrightInfoUrl and the accessibility fields altText/extendedDescription (Lightroom Classic 13.2+). A null value clears the field. Verified per photo by reading every field back; a field this Lightroom cannot read is reported as unsupported instead of failing the batch.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2558,6 +2558,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
             isoCountryCode: { type: "string", description: "IPTC country code (e.g. 'AR')" },
             creator: { type: "string", description: "IPTC creator / photographer" },
             copyright: { type: "string", description: "IPTC copyright notice" },
+            rightsUsageTerms: { type: "string", description: "IPTC rights usage terms" },
+            creatorUrl: { type: "string", description: "Creator's website" },
+            copyrightInfoUrl: { type: "string", description: "Copyright info URL (e.g. a licensing page)" },
+            altText: { type: "string", description: "Accessibility: short description (LrC 13.2+)" },
+            extendedDescription: { type: "string", description: "Accessibility: extended description (LrC 13.2+)" },
           },
         },
       },

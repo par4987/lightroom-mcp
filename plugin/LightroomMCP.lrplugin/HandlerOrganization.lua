@@ -553,18 +553,32 @@ end
 -- field exactly like the rating/label handlers. Ported from lightroom-cli
 -- batch-metadata/set-metadata.
 
+-- Argument name -> raw SDK metadata key. The accessibility fields are stored
+-- under different key names than the tool exposes.
 local BATCH_METADATA_FIELDS = {
-    title = true,
-    caption = true,
-    headline = true,
-    location = true,
-    city = true,
-    stateProvince = true,
-    country = true,
-    isoCountryCode = true,
-    creator = true,
-    copyright = true,
+    title = "title",
+    caption = "caption",
+    headline = "headline",
+    location = "location",
+    city = "city",
+    stateProvince = "stateProvince",
+    country = "country",
+    isoCountryCode = "isoCountryCode",
+    creator = "creator",
+    copyright = "copyright",
+    rightsUsageTerms = "rightsUsageTerms",
+    creatorUrl = "creatorUrl",
+    copyrightInfoUrl = "copyrightInfoUrl",
+    altText = "altTextAccessibility",
+    extendedDescription = "extDescrAccessibility",
 }
+
+local ALLOWED_METADATA_FIELDS = (function()
+    local names = {}
+    for key in pairs(BATCH_METADATA_FIELDS) do names[#names + 1] = key end
+    table.sort(names)
+    return table.concat(names, ", ")
+end)()
 
 function OrganizationHandler.batchMetadata(args)
     if not args.photo_ids or #args.photo_ids == 0 then
@@ -580,8 +594,7 @@ function OrganizationHandler.batchMetadata(args)
     for key, _ in pairs(metadata) do
         if not BATCH_METADATA_FIELDS[key] then
             error("metadata field '" .. tostring(key)
-                .. "' is not supported (allowed: title, caption, headline, location, city, "
-                .. "stateProvince, country, isoCountryCode, creator, copyright)")
+                .. "' is not supported (allowed: " .. ALLOWED_METADATA_FIELDS .. ")")
         end
         if metadata[key] ~= nil and type(metadata[key]) ~= "string" then
             error("metadata field '" .. tostring(key) .. "' must be a string or null")
@@ -601,7 +614,7 @@ function OrganizationHandler.batchMetadata(args)
         for _, entry in ipairs(resolved) do
             if entry.photo then
                 for _, key in ipairs(fields) do
-                    entry.photo:setRawMetadata(key, metadata[key])
+                    entry.photo:setRawMetadata(BATCH_METADATA_FIELDS[key], metadata[key])
                 end
             end
         end
@@ -611,6 +624,7 @@ function OrganizationHandler.batchMetadata(args)
     -- rather than failing the whole batch (per-photo, like setColorLabel).
     local updatedCount = 0
     local mismatches = {}
+    local unsupported = {}
 
     catalog:withReadAccessDo(function()
         local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
@@ -619,16 +633,25 @@ function OrganizationHandler.batchMetadata(args)
             if photo then
                 local badFields = {}
                 for _, key in ipairs(fields) do
-                    local current = photo:getRawMetadata(key)
-                    local expected = metadata[key]
-                    local matches
-                    if expected == nil then
-                        matches = current == nil or current == ""
+                    -- A key this Lightroom does not know THROWS on read (the
+                    -- accessibility fields before 13.2, for instance): that is
+                    -- "cannot verify", not a mismatch.
+                    local ok, current = pcall(function()
+                        return photo:getRawMetadata(BATCH_METADATA_FIELDS[key])
+                    end)
+                    if not ok then
+                        unsupported[key] = true
                     else
-                        matches = current == expected
-                    end
-                    if not matches then
-                        table.insert(badFields, key)
+                        local expected = metadata[key]
+                        local matches
+                        if expected == nil then
+                            matches = current == nil or current == ""
+                        else
+                            matches = current == expected
+                        end
+                        if not matches then
+                            table.insert(badFields, key)
+                        end
                     end
                 end
                 if #badFields == 0 then
@@ -656,6 +679,15 @@ function OrganizationHandler.batchMetadata(args)
     if #mismatches > 0 then
         result.message = result.message
             .. ". Check the 'mismatching' entries — the write may be pending or the field unsupported."
+    end
+
+    local unsupportedFields = {}
+    for key in pairs(unsupported) do unsupportedFields[#unsupportedFields + 1] = key end
+    if #unsupportedFields > 0 then
+        table.sort(unsupportedFields)
+        result.unsupported = unsupportedFields
+        result.message = result.message .. ". Not verifiable on this Lightroom: "
+            .. table.concat(unsupportedFields, ", ")
     end
     return result
 end
@@ -1061,12 +1093,39 @@ function OrganizationHandler.removeFromCatalog(args)
 
     -- Resolve first, outside any write gate, and bail if nothing matched so we
     -- never send keys to Lightroom for a no-op.
+    --
+    -- Two safety rules, both about removing MORE than the caller meant:
+    --   * a path shared by a master and its virtual copies is ambiguous
+    --     (resolveMany would silently pick one), so it is refused and the
+    --     caller is asked for numeric ids;
+    --   * the same photo can arrive twice (once by id, once by path), so the
+    --     selection list is deduplicated.
     local photos = {}
+    local duplicates = 0
     catalog:withReadAccessDo(function()
-        local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
-        for _, entry in ipairs(resolved) do
-            if entry.photo then
-                table.insert(photos, entry.photo)
+        local pathCounts = {}
+        for _, p in ipairs(catalog:getAllPhotos()) do
+            local path = p:getRawMetadata('path')
+            if path ~= nil then pathCounts[path] = (pathCounts[path] or 0) + 1 end
+        end
+        for _, id in ipairs(args.photo_ids) do
+            if type(id) == "string" and pathCounts[id] ~= nil and pathCounts[id] > 1 then
+                error(string.format(
+                    "photo id '%s' is a path shared by %d photos (a master and its copies): "
+                        .. "use the numeric photo ids so exactly one is removed", id, pathCounts[id]), 0)
+            end
+        end
+
+        local seen = {}
+        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
+            local photo = entry.photo
+            if photo ~= nil then
+                if seen[photo] then
+                    duplicates = duplicates + 1
+                else
+                    seen[photo] = true
+                    table.insert(photos, photo)
+                end
             end
         end
     end)
@@ -1168,6 +1227,9 @@ function OrganizationHandler.removeFromCatalog(args)
     end
 
     result.selection_restored = restored
+    if duplicates > 0 then
+        result.duplicates_ignored = duplicates
+    end
     if not restored then
         local note = "The photos were removed, but the previous module/sources/selection "
             .. "could not be restored: " .. tostring(restoreError)
