@@ -2078,7 +2078,12 @@ end
 -- snapshots, so this is create-only — reported honestly instead of
 -- pretending a read-back. Ported from lightroom-cli createDevelopSnapshot.
 
+local createSnapshotBatch
+
 function DevelopHandler.createSnapshot(args)
+    if args.photo_ids ~= nil then
+        return createSnapshotBatch(args)
+    end
     if args.photo_id == nil or args.photo_id == "" then
         error("photo_id is required")
     end
@@ -2105,6 +2110,9 @@ function DevelopHandler.createSnapshot(args)
         error("No photo matched photo_id")
     end
 
+    -- NOTE: snapshots are stored per MASTER file, shared by its virtual
+    -- copies: checkpointing two copies of the same photo collides on the
+    -- name (they are the same snapshot list). Different photos are fine.
     catalog:withWriteAccessDo("Create Develop Snapshot", function()
         local created = photo:createDevelopSnapshot(name, args.replace == true)
         if created == false then
@@ -2143,6 +2151,52 @@ function DevelopHandler.createSnapshot(args)
         result.warning = "The snapshot was created but could not be read back by name."
     end
     return result
+end
+
+-- The same checkpoint on many photos: the safety net before a batch edit.
+-- One result per photo; a photo that fails does not stop the rest.
+local SNAPSHOT_BATCH_MAX = 500
+
+createSnapshotBatch = function(args)
+    local ids = args.photo_ids
+    if type(ids) ~= "table" or #ids == 0 or #ids > SNAPSHOT_BATCH_MAX then
+        error("photo_ids must contain 1 to " .. SNAPSHOT_BATCH_MAX .. " photo IDs")
+    end
+    local shared = {}
+    for key, value in pairs(args) do
+        if key ~= "photo_ids" then shared[key] = value end
+    end
+
+    local results, created, failed = {}, 0, 0
+    for _, id in ipairs(ids) do
+        local callArgs = {}
+        for key, value in pairs(shared) do callArgs[key] = value end
+        callArgs.photo_id = id
+        local ok, result = LrTasks.pcall(function()
+            return DevelopHandler.createSnapshot(callArgs)
+        end)
+        if ok and result.success then
+            created = created + 1
+            results[#results + 1] = { photo_id = id, success = true, snapshot = result.snapshot }
+        else
+            failed = failed + 1
+            results[#results + 1] = {
+                photo_id = id,
+                success = false,
+                error = ok and (result.warning or "snapshot not verified") or tostring(result),
+            }
+        end
+    end
+
+    Log.info(string.format("createSnapshotBatch: %d created, %d failed", created, failed))
+    return {
+        success = failed == 0,
+        requested = #ids,
+        created = created,
+        failed = failed,
+        results = results,
+        name = args.name,
+    }
 end
 
 return DevelopHandler

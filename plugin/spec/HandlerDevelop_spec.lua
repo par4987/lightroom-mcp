@@ -1615,6 +1615,34 @@ describe("HandlerDevelop.createSnapshot", function()
             "photo_id is required")
     end)
 
+    it("checkpoints several photos in one batch call", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
+        local _, Handler = setup({ photos = { p1, p2 } })
+
+        local r = Handler.createSnapshot({ photo_ids = { "1", "2" }, name = "antes del lote" })
+
+        assert.is_true(r.success)
+        assert.are.equal(2, r.created)
+        assert.are.equal(0, r.failed)
+        assert.are.same({ "antes del lote" }, p1.__meta.__snapshots)
+        assert.are.same({ "antes del lote" }, p2.__meta.__snapshots)
+    end)
+
+    it("isolates a failing photo in a snapshot batch", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
+        p2.createDevelopSnapshot = function() error("snapshot store full") end
+        local _, Handler = setup({ photos = { p1, p2 } })
+
+        local r = Handler.createSnapshot({ photo_ids = { "1", "2" }, name = "x" })
+
+        assert.is_false(r.success)
+        assert.are.equal(1, r.created)
+        assert.are.equal(1, r.failed)
+        assert.is_not_nil(r.results[2].error:find("snapshot store full", 1, true))
+    end)
+
     it("rejects a duplicate name unless replace is true", function()
         local photo = helper.fakePhoto({ id = "914", path = "/a.jpg", __snapshots = { "snap" } })
         local _, Handler = setup({ photos = { photo } })

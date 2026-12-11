@@ -188,11 +188,13 @@ Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real so
 - `export_photos` acepta `preset_name`/`preset_folder`: el preset aporta formato, calidad, límite de tamaño, espacio de color, subcarpeta y manejo de colisiones (su "ask" se convierte en rename para no abrir un modal); los argumentos explícitos mandan. Validado en vivo exportando con el preset Instagram (subcarpeta del preset + JPEG 6000x4000).
 - `compare_with_snapshot`: **no implementable**. `getDevelopSnapshots()` solo expone `snapshotID`, `name` e `id_global`: los ajustes de una instantánea no se pueden leer sin aplicarla. Comparar requeriría aplicarla a la foto del usuario y revertir con undo, o crear y borrar una copia virtual: ambos riesgosos, así que se descarta con motivo.
 
+**Decimonoveno lote (2026-12-11):** `create_snapshot` acepta `photo_ids` (hasta 500): un checkpoint por foto antes de un lote, con resultado por foto. Validado en vivo sobre copias de dos masters distintos (2 creados). Medido de paso: las instantáneas se guardan por ARCHIVO MASTER y las copias virtuales las comparten, así que dos copias de la misma foto colisionan por nombre (la herramienta lo reporta por foto, no finge éxito). La skill `photo-edit-loop` suma la guía del flujo de lote completo (culling → checkpoint → editar una → propagar → verificar → exportar → revertir) con el patrón `remaining_ids`.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **573 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **575 specs, 0 fallos**. El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.

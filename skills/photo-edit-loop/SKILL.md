@@ -101,6 +101,30 @@ Three things that bite in a batch:
 After copying, preview **one** target to confirm the copy landed. Do not trust a
 count.
 
+## Batch pipelines
+
+For a whole shoot, run the stages in this order and re-enter with the ids the
+tools hand back:
+
+1. **Cull first, edit second.** `find_duplicate_groups` for duplicates and
+   bursts, `rank_by_sharpness` (or `get_photo_previews` + `get_photo_stats`) to
+   order a burst, then rate and flag, or organize a whole album at once with
+   `organize_collection` (rating, flag, label, keywords over one collection).
+2. **Checkpoint before the batch.** `create_snapshot` also takes `photo_ids`:
+   one checkpoint per photo before a risky bulk edit. Snapshots are stored per
+   master file, so two virtual copies of the same photo share one.
+3. **Edit one representative** and verify it (the loop above).
+4. **Propagate** with `copy_develop_settings` (explicit `settings` list) or
+   `set_develop_settings` with `items` (different settings per photo, one write).
+5. **Verify a sample**, not a count: preview one target.
+6. **Export** with `export_photos` (`preset_name` reuses a saved preset) or
+   `export_photo_metadata` for a metadata hand-off.
+7. **Roll back per photo** with `apply_develop_snapshot` if a stage went wrong.
+
+Long batch tools stop near their time limit and return `complete: false` plus
+`remaining_ids`. That is not a failure: pass those ids again to continue.
+Every batch tool reports per photo - read the counts before saying it worked.
+
 ## Things that take real time
 
 These have their own timeouts on the server (30s default is not enough), and a

@@ -2545,16 +2545,19 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     name: "create_snapshot",
     luaHandler: "HandlerDevelop.createSnapshot",
     description:
-      "Create a named develop snapshot of a photo (an entry in Lightroom's Snapshots panel) — an undo checkpoint before risky edits, e.g., 'before AI denoise' or 'client-approved color'. The created snapshot's id is read back and returned; list_develop_snapshots, apply_develop_snapshot and delete_develop_snapshot manage the rest of the cycle.",
+      "Create a named develop snapshot of a photo (an entry in Lightroom's Snapshots panel) - an undo checkpoint before risky edits, e.g., 'before AI denoise' or 'client-approved color'. Pass photo_ids (up to 500) to checkpoint a whole batch in one call: one result per photo, a failure does not stop the rest. The created snapshot's id is read back and returned; list_develop_snapshots, apply_develop_snapshot and delete_develop_snapshot manage the rest of the cycle.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
+        photo_ids: photoIdArray("Batch: photo IDs or file paths (up to 500)"),
         name: { type: "string", minLength: 1, maxLength: 255, description: "Snapshot name" },
         replace: { type: "boolean", description: "Replace an existing snapshot with this name (default false; otherwise a duplicate name is an error)" },
       },
-      required: ["photo_id", "name"],
+      required: ["name"],
+      // One photo or a batch, never both.
+      oneOf: [{ required: ["photo_id"] }, { required: ["photo_ids"] }],
     },
   },
   {
