@@ -707,11 +707,17 @@ local AUTO_KEYWORD_SOURCES = { date = true, camera = true, lens = true, location
 local function dateKeyword(raw)
     if type(raw) == "number" then
         local imported, LrDate = pcall(import, 'LrDate')
-        if imported and LrDate and type(LrDate.timeToComponents) == "function" then
-            local ok, components = pcall(LrDate.timeToComponents, raw)
-            if ok and type(components) == "table" and components.year then
-                return string.format("%04d-%02d-%02d",
-                    components.year, components.month or 1, components.day or 1)
+        if imported and LrDate then
+            -- The SDK names it timestampToComponents; timeToComponents was a
+            -- guess that does not exist, which silently dropped the date.
+            local converter = LrDate.timestampToComponents or LrDate.timeToComponents
+            if type(converter) == "function" then
+                -- It returns several values (year, month, day, hour, ...),
+                -- not a table: assigning it to one variable kept only the year.
+                local ok, year, month, day = pcall(converter, raw)
+                if ok and type(year) == "number" then
+                    return string.format("%04d-%02d-%02d", year, month or 1, day or 1)
+                end
             end
         end
         return nil

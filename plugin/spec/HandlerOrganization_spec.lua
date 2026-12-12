@@ -135,6 +135,8 @@ local function setup(opts)
             end,
             gridView = function() ui.gridCalls = ui.gridCalls + 1 end,
         },
+        -- Opt-in: the date conversion is only mocked by the specs that need it.
+        LrDate = opts.lrDate,
         LrSelection = {
             flagAsPick = function() applyFlagToCurrentSelection(selectionCommands.pick) end,
             flagAsReject = function() applyFlagToCurrentSelection(selectionCommands.reject) end,
@@ -733,6 +735,27 @@ describe("HandlerOrganization.autoKeyword", function()
         for _, keyword in ipairs(p1.getRawMetadata(p1, "keywords")) do names[#names + 1] = keyword:getName() end
         table.sort(names)
         assert.are.same({ "2023-12-16", "Nikon D850" }, names)
+    end)
+
+    it("derives the date from the raw capture time with LrDate", function()
+        -- The SDK names it timestampToComponents; the handler used to look for
+        -- timeToComponents, which does not exist, and dropped the date.
+        local p1 = taggable({ id = "1", dateTimeOriginal = 724679389 })
+        local _, Handler = setup({
+            photos = { p1 },
+            lrDate = {
+                -- The SDK returns several values, not a table.
+                timestampToComponents = function(time)
+                    assert.are.equal(724679389, time)
+                    return 2023, 12, 16, 8, 49, 49, 7
+                end,
+            },
+        })
+
+        local r = Handler.autoKeyword({ photo_ids = { "1" }, sources = { "date" }, dry_run = true })
+
+        assert.are.same({ "2023-12-16" }, r.planned[1].keywords)
+        assert.is_nil(r.planned[1].skipped)
     end)
 
     it("nests under a parent and reads lens and location when asked", function()
