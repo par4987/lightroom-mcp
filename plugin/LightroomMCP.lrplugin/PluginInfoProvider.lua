@@ -243,6 +243,7 @@ local DISPATCH = {
     -- ranks from per-photo get_photo_stats calls), but every contract has a
     -- dispatch entry, and if it were called it would render one photo.
     rank_by_sharpness = HandlerPreview.getPhotoStats,
+    cull_photos = HandlerPreview.getPhotoStats,
     find_duplicate_groups = HandlerPreview.findDuplicateGroups,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_develop_settings = HandlerDevelop.getDevelopSettings,

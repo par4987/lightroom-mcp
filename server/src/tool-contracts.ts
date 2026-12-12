@@ -124,6 +124,24 @@ const OUTPUT_SCHEMAS: Record<string, Tool["outputSchema"]> = {
     },
     required: ["success", "masks", "count"],
   },
+  cull_photos: {
+    type: "object",
+    properties: {
+      results: {
+        type: "array",
+        description: "One row per photo: rank, sharpness, luminance/clipping, capture_time, duplicate_group or error.",
+        items: { type: "object" },
+      },
+      groups: { type: "array", items: { type: "object" }, description: "Duplicate/burst groups (2+ photos)" },
+      ranked: { type: "number" },
+      group_count: { type: "number" },
+      complete: { type: "boolean" },
+      remaining_ids: { type: "array", items: { oneOf: [{ type: "string" }, { type: "number" }] } },
+      time_window_seconds: { type: "number" },
+      max_hamming_distance: { type: "number" },
+    },
+    required: ["results", "ranked", "complete"],
+  },
   rank_by_sharpness: {
     type: "object",
     properties: {
@@ -268,6 +286,7 @@ const READ_ONLY_TOOLS = [
   "get_smart_collection",
   "list_export_presets",
   "get_lens_blur",
+  "cull_photos",
 ] as const;
 
 /**
@@ -2362,6 +2381,29 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           maxItems: 20,
           description: "Between 1 and 20 photo IDs or file paths, in result order",
         },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "cull_photos",
+    luaHandler: "HandlerPreview.getPhotoStats",
+    description:
+      "One culling pass over a burst (1-20 photos) with a SINGLE render per photo: sharpness ranking (rank 1 = sharpest), duplicate/burst groups by preview dHash plus RAW capture time, and optionally the previews of the top N attached inline. Sharpness is only comparable within one scene. Per-photo errors do not fail the batch; at the time limit it returns complete=false and remaining_ids. Read-only: it writes nothing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 20,
+          description: "Between 1 and 20 photo IDs or paths",
+        },
+        time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Maximum capture-time gap inside a duplicate group (default 5)" },
+        max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Maximum differing dHash bits (default 10)" },
+        preview_top: { type: "integer", minimum: 0, maximum: 6, description: "Attach the previews of the N sharpest photos (default 0)" },
       },
       required: ["photo_ids"],
     },

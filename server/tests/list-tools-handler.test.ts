@@ -74,8 +74,8 @@ const EXPECTED_TOOL_NAMES = [
 ] as const;
 
 describe('TOOL_DEFINITIONS', () => {
-  it('contains exactly 93 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(93);
+  it('contains exactly 94 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(94);
   });
 
   it('tool names are unique', () => {
@@ -512,6 +512,20 @@ describe('tool output schemas', () => {
       note: 'Summary view: ...',
       count: 1,
       photo_id: 742399,
+    },
+    cull_photos: {
+      results: [
+        { photo_id: 742399, rank: 1, sharpness: 18.42, mean_luminance: 120.1, capture_time: 724420071, duplicate_group: 1 },
+        { photo_id: 742400, rank: 2, sharpness: 7.1, mean_luminance: 118.4, capture_time: 724420072, duplicate_group: 1 },
+        { photo_id: 742401, error: 'Lightroom failed to render the preview: error loading thumb' },
+      ],
+      groups: [{ photo_ids: [742399, 742400] }],
+      ranked: 2,
+      group_count: 1,
+      complete: true,
+      remaining_ids: [],
+      time_window_seconds: 5,
+      max_hamming_distance: 10,
     },
     rank_by_sharpness: {
       results: [

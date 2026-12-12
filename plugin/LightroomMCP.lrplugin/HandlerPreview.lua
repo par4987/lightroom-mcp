@@ -460,7 +460,15 @@ end
 
 function PreviewHandler.getPhotoStats(args)
     args = args or {}
-    return renderOne(args.photo_ids, args.size or STATS_PIXELS, "get_photo_stats")
+    local result = renderOne(args.photo_ids, args.size or STATS_PIXELS, "get_photo_stats")
+    -- The culling pass groups duplicates by capture time and measures sharpness
+    -- from the same render; returning the time here saves a second render.
+    local catalog = LrApplication.activeCatalog()
+    catalog:withReadAccessDo(function()
+        local photo = PhotoLookup.resolveOne(catalog, args.photo_ids[1])
+        if photo then result.capture_time = photo:getRawMetadata('dateTimeOriginal') end
+    end)
+    return result
 end
 
 function PreviewHandler.getPhotoPreviews(args)

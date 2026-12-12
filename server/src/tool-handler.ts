@@ -6,6 +6,7 @@ import { getPhotoStats } from "./photo-stats.js";
 import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups.js";
 import { getPhotoPreviews } from "./photo-previews.js";
 import { rankBySharpness, type RankArgs } from "./sharpness-rank.js";
+import { cullPhotos, type CullArgs } from "./cull.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -211,6 +212,21 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           content.push({ type: "image", data: image.data, mimeType: "image/jpeg" });
         }
         return outputSchemaFor(name) ? { content, structuredContent: summary } : { content };
+      }
+
+      // The culling pass: one render per photo feeds the ranking, the
+      // duplicate groups and the shortlist previews.
+      if (name === "cull_photos") {
+        const result = await cullPhotos(deps.dispatcher, args as CullArgs);
+        const content: ToolContentBlock[] = [
+          { type: "text", text: JSON.stringify(result.summary, null, 2) },
+        ];
+        for (const image of result.images) {
+          content.push({ type: "image", data: image.data, mimeType: "image/jpeg" });
+        }
+        return outputSchemaFor(name)
+          ? { content, structuredContent: result.summary }
+          : { content };
       }
 
       // Ranking composes the stats pipeline and, optionally, the rating

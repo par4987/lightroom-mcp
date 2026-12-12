@@ -70,6 +70,37 @@ export function hammingDistance(left: boolean[], right: boolean[]): number {
   return sum;
 }
 
+export interface GroupSample {
+  photo_id: PhotoId;
+  capture_time: number;
+  hash: boolean[];
+}
+
+/**
+ * Greedy grouping: a sample joins a group only when it matches EVERY member
+ * on both the capture-time window and the hash distance. Shared with the
+ * culling pass so both group identically.
+ */
+export function groupSamples(
+  samples: GroupSample[],
+  window: number,
+  distance: number,
+): GroupSample[][] {
+  const groups: GroupSample[][] = [];
+  for (const sample of samples) {
+    const group = groups.find((candidate) =>
+      candidate.every(
+        (member) =>
+          Math.abs(member.capture_time - sample.capture_time) <= window
+          && hammingDistance(member.hash, sample.hash) <= distance,
+      ),
+    );
+    if (group) group.push(sample);
+    else groups.push([sample]);
+  }
+  return groups;
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -95,7 +126,8 @@ export async function findDuplicateGroups(
   const window = args.time_window_seconds ?? 5;
   const distance = args.max_hamming_distance ?? 10;
 
-  const samples: Sample[][] = [];
+  const collected: Sample[] = [];
+  const seenIds = new Set<string>();
   const unprocessed: { photo_id: PhotoId; reason: string }[] = [];
   // One entry per distinct id, keeping the caller's order and the FIRST form
   // of each id: a Map would keep the last one, so [1, "1"] would query with
@@ -135,24 +167,17 @@ export async function findDuplicateGroups(
         hash: hashPreview(await read(result.file_path)),
       };
       // The same photo can be passed by id and by path: never list it twice.
-      if (samples.some((group) => group.some((member) => String(member.photo_id) === String(sample.photo_id)))) {
-        continue;
-      }
-      const group = samples.find((candidate) =>
-        candidate.every(
-          (member) =>
-            Math.abs(member.capture_time - sample.capture_time) <= window
-            && hammingDistance(member.hash, sample.hash) <= distance,
-        ),
-      );
-      if (group) group.push(sample);
-      else samples.push([sample]);
+      const key = String(sample.photo_id);
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      collected.push(sample);
     } catch (error) {
       if (now() >= deadline) break;
       unprocessed.push({ photo_id: photoId, reason: message(error) });
     }
   }
 
+  const samples = groupSamples(collected, window, distance);
   return {
     groups: samples
       .filter((group) => group.length >= 2)

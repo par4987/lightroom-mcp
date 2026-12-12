@@ -106,10 +106,12 @@ count.
 For a whole shoot, run the stages in this order and re-enter with the ids the
 tools hand back:
 
-1. **Cull first, edit second.** `find_duplicate_groups` for duplicates and
-   bursts, `rank_by_sharpness` (or `get_photo_previews` + `get_photo_stats`) to
-   order a burst, then rate and flag, or organize a whole album at once with
-   `organize_collection` (rating, flag, label, keywords over one collection).
+1. **Cull first, edit second.** Start with `cull_photos`: ONE pass renders each
+   photo once and returns the sharpness ranking, the duplicate/burst groups and,
+   with `preview_top`, the previews of the best frames attached. Read the
+   ranking, look at the shortlist, then rate and flag the keepers (or organize a
+   whole album at once with `organize_collection`). Use `find_duplicate_groups`
+   or `get_photo_previews` alone only when you need just that one thing.
 2. **Checkpoint before the batch.** `create_snapshot` also takes `photo_ids`:
    one checkpoint per photo before a risky bulk edit. Snapshots are stored per
    master file, so two virtual copies of the same photo share one.

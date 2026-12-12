@@ -375,6 +375,10 @@
       "description": "Rank a burst by measured sharpness, optionally starring."
     },
     {
+      "name": "cull_photos",
+      "description": "One culling pass: rank, group duplicates and preview the top."
+    },
+    {
       "name": "update_gradient_mask",
       "description": "Move or resize an existing gradient/radial mask."
     },
