@@ -192,6 +192,8 @@ Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real so
 
 **Vigésimo lote (2026-12-12, 94 herramientas):** `cull_photos`, una pasada de culling que evita el costo que tenía hacerlo con tres herramientas: **un solo render por foto** alimenta el ranking de nitidez, el dHash para agrupar duplicados/ráfagas y (con `preview_top`) las previews del top adjuntas. Para eso `get_photo_stats` ahora devuelve también `capture_time` (lectura de catálogo barata en la misma llamada). El agrupador de similitud se extrajo de `find_duplicate_groups` a `groupSamples`, usado por ambas. Solo lectura: no escribe nada. Validado en vivo sobre dos fotos reales: ranking con `capture_time`, grupos vacíos entre escenas distintas y dos imágenes adjuntas con `preview_top=2`.
 
+**Medición de tamaño de render (2026-12-13):** `get_photo_stats` y `cull_photos` aceptan `size` (64-2048, default 512). Medido sobre 3 RAW ARW de Bariloche 24: a 240 px y a 512 px tardó igual (~60 s por foto, 124 s para 2 de 3). Conclusión honesta: para RAW sin previews estándar, el tamaño no evita el render desde el sensor; el parámetro sirve cuando Lightroom ya tiene cacheado un preview igual o mayor. La solución sigue siendo construir las vistas previas estándar en Lightroom.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs

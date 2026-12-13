@@ -2381,6 +2381,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           maxItems: 20,
           description: "Between 1 and 20 photo IDs or file paths, in result order",
         },
+        size: {
+          type: "integer",
+          minimum: 64,
+          maximum: 2048,
+          description:
+            "Longest edge requested per render (default 512). Lightroom re-renders from the RAW when nothing that big is cached (measured ~60 s/photo); asking no more than your cached preview size (e.g. 240) keeps it fast.",
+        },
       },
       required: ["photo_ids"],
     },
@@ -2404,6 +2411,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Maximum capture-time gap inside a duplicate group (default 5)" },
         max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Maximum differing dHash bits (default 10)" },
         preview_top: { type: "integer", minimum: 0, maximum: 6, description: "Attach the previews of the N sharpest photos (default 0)" },
+        size: {
+          type: "integer",
+          minimum: 64,
+          maximum: 2048,
+          description:
+            "Longest edge requested per render (default 512). Lightroom re-renders from the RAW when nothing that big is cached (measured ~60 s/photo); asking no more than your cached preview size (e.g. 240) keeps a pass fast.",
+        },
       },
       required: ["photo_ids"],
     },

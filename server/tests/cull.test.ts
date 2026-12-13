@@ -69,6 +69,23 @@ describe("cullPhotos", () => {
     expect(result.images[0].data.length).toBeGreaterThan(0);
   });
 
+  it("passes the size only when the caller gives one", async () => {
+    // A size at or below the cached preview avoids a RAW render per photo.
+    const calls: unknown[] = [];
+    const recorder = {
+      call: async (_action: string, params: unknown) => {
+        calls.push(params);
+        const id = (params as { photo_ids: number[] }).photo_ids[0];
+        return { id: String(id), result: { photo_id: id, file_path: `${id}.jpg`, capture_time: TIMES[id] } };
+      },
+    };
+
+    await cullPhotos(recorder, { photo_ids: [1], size: 240 }, deps);
+    await cullPhotos(recorder, { photo_ids: [1] }, deps);
+
+    expect(calls).toEqual([{ photo_ids: [1], size: 240 }, { photo_ids: [1] }]);
+  });
+
   it("honours a narrower time window", async () => {
     const result = await cullPhotos(dispatcher(), { photo_ids: [1, 2], time_window_seconds: 1 }, deps);
     expect(result.summary.groups).toEqual([]);

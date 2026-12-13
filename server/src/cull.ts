@@ -23,6 +23,15 @@ export interface CullArgs {
   time_window_seconds?: number;
   max_hamming_distance?: number;
   preview_top?: number;
+  /**
+   * Longest edge requested per render (64-2048). Lightroom serves the nearest
+   * cached preview AT OR ABOVE the request and re-renders from the RAW when
+   * nothing big enough is cached -- measured at ~60 s per photo. Asking no
+   * more than the size already cached (240 px standard previews, for
+   * instance) keeps a pass fast; the histogram, clipping and dHash do not
+   * need more, and sharpness stays comparable within one scene.
+   */
+  size?: number;
 }
 
 export interface CullRow {
@@ -79,7 +88,8 @@ export async function cullPhotos(
       break;
     }
     try {
-      const response = await dispatcher.call("get_photo_stats", { photo_ids: [id] }, left);
+      const params = args.size === undefined ? { photo_ids: [id] } : { photo_ids: [id], size: args.size };
+      const response = await dispatcher.call("get_photo_stats", params, left);
       if (response.error) throw new Error(response.error);
       const result = response.result as
         | { photo_id?: PhotoId; file_path?: unknown; capture_time?: unknown }
