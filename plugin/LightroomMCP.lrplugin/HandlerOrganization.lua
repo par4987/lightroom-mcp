@@ -519,6 +519,9 @@ function OrganizationHandler.getPhotoStatus(args)
                     flag = FLAG_NAMES[pickStatus] or ("unknown (" .. tostring(pickStatus) .. ")"),
                     pick_status = pickStatus,
                     rating = photo:getRawMetadata('rating'),
+                    -- RAW Cocoa seconds (a number), not the localized display
+                    -- string: culling groups by it. Reading it here costs nothing.
+                    capture_time = photo:getRawMetadata('dateTimeOriginal'),
                     color_label = PhotoFields.colorLabel(photo),
                 })
             else

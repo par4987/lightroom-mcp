@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
-import jpeg from "jpeg-js";
 import type { Dispatcher } from "./dispatcher.js";
-import type { AnalysisDeps } from "./photo-stats.js";
+import { decodeJpeg, type AnalysisDeps, type DecodedImage } from "./photo-stats.js";
 
 /**
  * Near-duplicate / burst grouping: a 64-bit dHash of each rendered preview
@@ -35,12 +34,12 @@ const DEADLINE_MS = 90_000;
 
 /** 9x8 luminance grid, then each pixel compared with its right neighbour. */
 export function hashPreview(encoded: Uint8Array): boolean[] {
-  const { width, height, data } = jpeg.decode(encoded, {
-    useTArray: true,
-    formatAsRGBA: false,
-    maxResolutionInMP: 16,
-    maxMemoryUsageInMB: 128,
-  });
+  return hashOf(decodeJpeg(encoded));
+}
+
+/** The same hash on an already decoded image (no second decode). */
+export function hashOf(image: DecodedImage): boolean[] {
+  const { width, height, data } = image;
   const cells = new Float64Array(72);
   const dx = width / 9;
   const dy = height / 8;

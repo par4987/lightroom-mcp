@@ -2418,6 +2418,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description:
             "Longest edge requested per render (default 512). Lightroom re-renders from the RAW when nothing that big is cached (measured ~60 s/photo); asking no more than your cached preview size (e.g. 240) keeps a pass fast.",
         },
+        source: {
+          type: "string",
+          enum: ["rendered", "embedded"],
+          description:
+            "'rendered' (default) measures Lightroom's render WITH the edits. 'embedded' reads the camera JPEG already inside each RAW file: milliseconds instead of ~26 s per photo, but it shows the photo as shot, not the edits -- right for choosing keepers, wrong for judging an edit.",
+        },
       },
       required: ["photo_ids"],
     },

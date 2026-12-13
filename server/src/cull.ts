@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import type { Dispatcher } from "./dispatcher.js";
-import { photoStats, type AnalysisDeps } from "./photo-stats.js";
-import { groupSamples, hashPreview, type GroupSample } from "./duplicate-groups.js";
+import { decodeJpeg, photoStats, photoStatsOf, type AnalysisDeps } from "./photo-stats.js";
+import { groupSamples, hashOf, hashPreview, type GroupSample } from "./duplicate-groups.js";
+import { extractEmbeddedJpeg } from "./embedded-preview.js";
 
 /**
  * One culling pass over a burst: a SINGLE render per photo feeds three
@@ -32,6 +33,15 @@ export interface CullArgs {
    * need more, and sharpness stays comparable within one scene.
    */
   size?: number;
+  /**
+   * Where the pixels come from. "rendered" (default) asks Lightroom to render
+   * the photo WITH its edits -- ~26 s per RAW on a slow catalog. "embedded"
+   * reads the camera JPEG already inside the RAW file: milliseconds, no
+   * render, but it shows the photo as shot, not the edits. For choosing
+   * keepers the out-of-camera frame is the right one; for judging an edit it
+   * is not.
+   */
+  source?: "rendered" | "embedded";
 }
 
 export interface CullRow {
@@ -78,9 +88,56 @@ export async function cullPhotos(
   const rows: CullRow[] = [];
   const samples: GroupSample[] = [];
   const previewPaths = new Map<string, string>();
+  const embeddedBytes = new Map<string, Uint8Array>();
   const remaining: PhotoId[] = [];
+  const source = args.source ?? "rendered";
 
-  for (let index = 0; index < args.photo_ids.length; index++) {
+  if (source === "embedded") {
+    // One cheap catalog read for every path and capture time, then the
+    // camera JPEG straight from disk: no render at all.
+    const status = await dispatcher.call("get_photo_status", { photo_ids: args.photo_ids });
+    if (status.error) throw new Error(status.error);
+    const listed = (status.result as {
+      photos?: { id: PhotoId; path?: string; capture_time?: number }[];
+      missing?: string[];
+    } | undefined) ?? {};
+    for (const [index, photo] of (listed.photos ?? []).entries()) {
+      if (now() >= deadline) {
+        remaining.push(...(listed.photos ?? []).slice(index).map((entry) => entry.id));
+        break;
+      }
+      try {
+        if (typeof photo.path !== "string" || photo.path === "") {
+          throw new Error("Photo has no path on disk");
+        }
+        const file = await read(photo.path);
+        const jpegBytes = extractEmbeddedJpeg(file);
+        if (!jpegBytes) throw new Error("No embedded JPEG was found in the file");
+        // One decode feeds both measurements.
+        const image = decodeJpeg(jpegBytes);
+        const stats = photoStatsOf(image);
+        const row: CullRow = {
+          photo_id: photo.id,
+          sharpness: stats.sharpness,
+          mean_luminance: stats.mean_luminance,
+          shadow_fraction: stats.shadow_fraction,
+          highlight_fraction: stats.highlight_fraction,
+        };
+        if (typeof photo.capture_time === "number" && Number.isFinite(photo.capture_time)) {
+          row.capture_time = photo.capture_time;
+          samples.push({ photo_id: row.photo_id, capture_time: row.capture_time, hash: hashOf(image) });
+        }
+        rows.push(row);
+        // The embedded JPEG IS the preview: no second read needed.
+        embeddedBytes.set(String(row.photo_id), jpegBytes);
+      } catch (error) {
+        rows.push({ photo_id: photo.id, error: message(error) });
+      }
+    }
+    for (const missing of listed.missing ?? []) rows.push({ photo_id: missing, error: "Photo not found" });
+  }
+
+  for (let index = 0; source === "rendered" && index < args.photo_ids.length; index++) {
     const id = args.photo_ids[index];
     const left = deadline - now();
     if (left <= 0) {
@@ -143,16 +200,15 @@ export async function cullPhotos(
     if (group !== undefined) row.duplicate_group = group;
   }
 
-  // Previews of the shortlist, from the renders already on disk.
+  // Previews of the shortlist: the renders on disk, or the embedded JPEGs
+  // already in memory for the embedded source.
   const previewTop = Math.min(MAX_PREVIEW_TOP, Math.max(0, args.preview_top ?? 0));
   const images: CullOutput["images"] = [];
   let bytes = 0;
   for (const row of measured.slice(0, previewTop)) {
-    const path = previewPaths.get(String(row.photo_id));
-    if (!path) continue;
     try {
-      const data = await read(path);
-      if (bytes + data.byteLength > MAX_INLINE_BYTES) break;
+      const data = embeddedBytes.get(String(row.photo_id)) ?? await read(previewPaths.get(String(row.photo_id)) ?? "");
+      if (data.byteLength === 0 || bytes + data.byteLength > MAX_INLINE_BYTES) break;
       images.push({ photo_id: row.photo_id, data: Buffer.from(data).toString("base64"), bytes: data.byteLength });
       bytes += data.byteLength;
     } catch {

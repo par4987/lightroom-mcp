@@ -29,14 +29,30 @@ export interface PhotoStats {
   sharpness: number;
 }
 
-/** Pure pixel math on encoded JPEG bytes; exported for unit tests. */
-export function photoStats(encoded: Uint8Array): PhotoStats {
+export interface DecodedImage {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+/** One decode of a JPEG; callers that need several measurements reuse it. */
+export function decodeJpeg(encoded: Uint8Array): DecodedImage {
   const image = jpeg.decode(encoded, {
     useTArray: true,
     formatAsRGBA: false,
-    maxResolutionInMP: 16,
-    maxMemoryUsageInMB: 128,
+    maxResolutionInMP: 100,
+    maxMemoryUsageInMB: 512,
   });
+  return { width: image.width, height: image.height, data: image.data };
+}
+
+/** Pure pixel math on encoded JPEG bytes; exported for unit tests. */
+export function photoStats(encoded: Uint8Array): PhotoStats {
+  return photoStatsOf(decodeJpeg(encoded));
+}
+
+/** The same math on an already decoded image (no second decode). */
+export function photoStatsOf(image: DecodedImage): PhotoStats {
   const { width, height, data } = image;
   const luma = new Float64Array(width * height);
   const histogram = Array<number>(BINS).fill(0);

@@ -86,6 +86,52 @@ describe("cullPhotos", () => {
     expect(calls).toEqual([{ photo_ids: [1], size: 240 }, { photo_ids: [1] }]);
   });
 
+  it("source=embedded reads the camera JPEG from disk without rendering", async () => {
+    // A RAW-like file with an embedded JPEG, read through get_photo_status.
+    const blob = Buffer.concat([Buffer.from([0x49, 0x49, 0x2a, 0x00]), Buffer.from(FILES["1.jpg"])]);
+    const calls: string[] = [];
+    const embeddedDispatcher = {
+      call: async (action: string) => {
+        calls.push(action);
+        if (action === "get_photo_status") {
+          return {
+            id: "s",
+            result: {
+              photos: [
+                { id: 1, path: "one.ARW", capture_time: 100 },
+                { id: 2, path: "two.ARW", capture_time: 103 },
+              ],
+              missing: ["gone"],
+            },
+          };
+        }
+        throw new Error("no render expected");
+      },
+    };
+
+    const result = await cullPhotos(embeddedDispatcher, {
+      photo_ids: [1, 2, "gone"],
+      source: "embedded",
+    }, { readFile: async () => blob });
+
+    // Only the cheap catalog read: no get_photo_stats (no render) at all.
+    expect(calls).toEqual(["get_photo_status"]);
+    expect(result.summary.ranked).toBe(2);
+    expect(result.summary.groups).toEqual([{ photo_ids: [1, 2] }]);
+    expect(result.summary.results.find((r) => r.photo_id === "gone")?.error).toBe("Photo not found");
+    expect(result.summary.results[0].capture_time).toBe(100);
+  });
+
+  it("source=embedded reports a file without an embedded JPEG", async () => {
+    const embeddedDispatcher = {
+      call: async () => ({ id: "s", result: { photos: [{ id: 1, path: "one.ARW" }], missing: [] } }),
+    };
+    const result = await cullPhotos(embeddedDispatcher, { photo_ids: [1], source: "embedded" }, {
+      readFile: async () => new Uint8Array([1, 2, 3]),
+    });
+    expect(result.summary.results[0].error).toBe("No embedded JPEG was found in the file");
+  });
+
   it("honours a narrower time window", async () => {
     const result = await cullPhotos(dispatcher(), { photo_ids: [1, 2], time_window_seconds: 1 }, deps);
     expect(result.summary.groups).toEqual([]);
