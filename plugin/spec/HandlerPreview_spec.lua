@@ -31,6 +31,8 @@ local function setup(opts)
         if mode == "rb" and fileData[path] then
             local content = fileData[path]
             return {
+                -- read backs the export-fallback path, which loads the file.
+                read = function() return content end,
                 seek = function(_, whence)
                     if whence == "end" then return #content end
                     return 0
@@ -44,7 +46,13 @@ local function setup(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
-        LrTasks = { sleep = function() end },
+        LrTasks = {
+            sleep = function() end,
+            -- The export fallback spawns its own task; run it inline.
+            startAsyncTask = function(fn) fn() end,
+        },
+        -- Opt-in: only the fallback specs need an export session.
+        LrExportSession = opts.exportSession,
         LrPathUtils = {
             child = function(parent, name)
                 if parent == "HOME" then return name end
@@ -364,6 +372,57 @@ describe("HandlerPreview.getPhotoPreview", function()
         assert.is_nil(r.warning)
         assert.are.equal(960, r.rendered_width)
         assert.are.equal(640, r.rendered_height)
+    end)
+
+    it("falls back to an export render when the thumbnail pipeline refuses the photo", function()
+        -- Measured live: after a develop change Lightroom can answer "error
+        -- loading thumb" forever for one photo. Export renders through a
+        -- different pipeline, so it is the definitive fallback.
+        local dirContents = {}
+        local photo, pid = previewPhoto({}, { { err = "error loading thumb" } })
+        local ctx = setup({
+            photos = { photo },
+            directoryContents = dirContents,
+            exportSession = function(_)
+                return {
+                    doExportOnNewTask = function()
+                        local name = "IMG_0001.jpg"
+                        table.insert(dirContents, name)
+                        local handle = io.open(
+                            ".config/lightroom-mcp/previews/exports/" .. name, "wb")
+                        handle:write(jpegBytes())
+                        handle:close()
+                    end,
+                }
+            end,
+        })
+
+        local r = ctx.handler.getPhotoPreview({ photo_id = pid })
+        ctx.restore()
+
+        assert.is_true(r.success)
+        assert.are.equal("export_fallback", r.method)
+        assert.is_not_nil(r.warning:find("export", 1, true))
+        assert.are.equal(jpegBytes(), ctx.writtenFiles[1].data)
+    end)
+
+    it("still fails honestly when the export fallback writes nothing", function()
+        local photo, pid = previewPhoto({}, { { err = "error loading thumb" } })
+        local ctx = setup({
+            photos = { photo },
+            exportSession = function(_)
+                return { doExportOnNewTask = function() end }
+            end,
+        })
+
+        local ok, err = pcall(function() ctx.handler.getPhotoPreview({ photo_id = pid }) end)
+        ctx.restore()
+
+        assert.is_false(ok)
+        -- The render error stays the headline; the fallback's failure is
+        -- reported in the detail, not hidden.
+        assert.is_not_nil(tostring(err):find("error loading thumb", 1, true))
+        assert.is_not_nil(tostring(err):find("export fallback", 1, true))
     end)
 
     it("prunes old previews past the retention cap (best-effort)", function()

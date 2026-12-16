@@ -56,6 +56,11 @@ local RENDER_SETTLE_S = 1.0
 -- stays short: the honest report is worth more than the wait.
 local WRONG_SIZE_GRACE_S = 4.0
 
+-- How long to keep waiting after an error callback when NO complete JPEG has
+-- arrived. "error loading thumb" on a stale preview cache is terminal, so the
+-- full RENDER_TIMEOUT_S per attempt (120 s with the retry) was pure waste.
+local ERROR_ONLY_GRACE_S = 6.0
+
 -- JPEG framing: SOI at the start, EOI at the end. A truncated or non-JPEG
 -- buffer fails this, which is the difference between writing a broken file
 -- and saying what actually came back.
@@ -167,6 +172,77 @@ local function pruneOldPreviews(dir)
     end
 end
 
+-- Last resort when requestJpegThumbnail refuses a photo ("error loading
+-- thumb" on a stale preview cache): export it once to a temp JPEG. Export
+-- renders through a different pipeline that does not depend on that cache.
+-- Returns the JPEG bytes, or nil plus a reason.
+local function renderViaExport(photo, pixelSize)
+    local imported, LrExportSession = pcall(import, 'LrExportSession')
+    if not imported or LrExportSession == nil then
+        return nil, "LrExportSession is not available"
+    end
+
+    local dir = LrPathUtils.child(previewsDir(), "exports")
+    LrFileUtils.createAllDirectories(dir)
+
+    -- The SDK iterator must run to completion (its handle stays open), so no
+    -- early break: collect the names, then compare.
+    local before = {}
+    for name in LrFileUtils.directoryEntries(dir) do before[name] = true end
+
+    local EXPORT_TIMEOUT_S = 120
+    local ok, err = pcall(function()
+        local session = LrExportSession {
+            photosToExport = { photo },
+            exportSettings = {
+                LR_format = 'JPEG',
+                LR_jpeg_quality = 85,
+                LR_export_destinationType = 'specificFolder',
+                LR_export_destinationPathPrefix = dir,
+                LR_export_useSubfolder = false,
+                LR_collisionHandling = 'overwrite',
+                LR_size_doConstrain = true,
+                LR_size_maxWidth = pixelSize,
+                LR_size_maxHeight = pixelSize,
+                LR_size_resizeType = 'longEdge',
+            },
+        }
+        -- doExportOnNewTask runs the export on a task Lightroom owns:
+        -- doExportOnCurrentTask was refused with "must not call on main UI
+        -- task" even from a spawned task.
+        session:doExportOnNewTask()
+    end)
+    if not ok then return nil, tostring(err) end
+
+    -- Wait for the file to appear AND to be a complete JPEG (it is written
+    -- progressively).
+    local waited = 0
+    local exported, content
+    while waited < EXPORT_TIMEOUT_S do
+        exported = nil
+        for name in LrFileUtils.directoryEntries(dir) do
+            if not before[name] then exported = LrPathUtils.child(dir, name) end
+        end
+        if exported then
+            local handle = io.open(exported, "rb")
+            if handle then
+                local data = handle:read("*a")
+                handle:close()
+                if isCompleteJpeg(data) then
+                    content = data
+                    break
+                end
+            end
+        end
+        LrTasks.sleep(POLL_INTERVAL_S)
+        waited = waited + POLL_INTERVAL_S
+    end
+    if not exported then return nil, "the export wrote no file" end
+    if content == nil then return nil, "the exported file never became a complete JPEG" end
+    pcall(function() LrFileUtils.delete(exported) end)
+    return content
+end
+
 function PreviewHandler.getPhotoPreview(args)
     args = args or {}
     if not args.photo_id then
@@ -260,6 +336,7 @@ function PreviewHandler.getPhotoPreview(args)
     end)
 
         local waited = 0
+        local errorFor = 0
         while waited < RENDER_TIMEOUT_S do
             LrTasks.sleep(POLL_INTERVAL_S)
             waited = waited + POLL_INTERVAL_S
@@ -273,6 +350,11 @@ function PreviewHandler.getPhotoPreview(args)
                     -- waiting the full timeout and report what we got.
                     break
                 end
+            elseif lastError ~= nil then
+                -- Nothing usable came, only an error: give it a short grace,
+                -- then stop instead of waiting out the whole timeout.
+                errorFor = errorFor + POLL_INTERVAL_S
+                if errorFor >= ERROR_ONLY_GRACE_S then break end
             end
         end
     end
@@ -285,15 +367,39 @@ function PreviewHandler.getPhotoPreview(args)
         attemptRender()
     end
 
+    -- No retry can fix a preview cache the thumbnail pipeline refuses, so the
+    -- last resort is a render through the export pipeline.
+    local usedExportFallback = false
+    local exportFallbackError = nil
+    if best == nil then
+        local exported, exportError = renderViaExport(photo, pixelSize)
+        if exported ~= nil then
+            best = exported
+            bestFitness = "ok"
+            usedExportFallback = true
+        else
+            -- Kept OUT of renditions: the error branches below use
+            -- #renditions to tell "no callback at all" from "a bad one".
+            exportFallbackError = tostring(exportError)
+        end
+    end
+
     if best == nil then
         local detail = string.format(" (%d callback(s) received", #renditions)
         for _, r in ipairs(renditions) do
             if r.error then
                 detail = detail .. "; error: " .. r.error
+            elseif r.export_error then
+                detail = detail .. "; export fallback: " .. r.export_error
+            elseif r.exported_via then
+                detail = detail .. "; exported via " .. r.exported_via
             else
                 detail = detail .. string.format("; %d bytes, complete_jpeg=%s",
                     r.bytes, tostring(r.complete_jpeg))
             end
+        end
+        if exportFallbackError then
+            detail = detail .. "; export fallback: " .. exportFallbackError
         end
         detail = detail .. ")"
 
@@ -396,8 +502,19 @@ function PreviewHandler.getPhotoPreview(args)
     end
 
     local actual = renderedW and (renderedW .. "x" .. renderedH) or "an unreadable"
+    result.method = usedExportFallback and "export_fallback" or "thumbnail"
+    if usedExportFallback then
+        -- The pixels are the photo's render, but they come from the export
+        -- pipeline (crop and output sharpening applied), not the preview cache.
+        result.warning = "The preview pipeline refused this photo (stale preview cache), "
+            .. "so the image was rendered by exporting it once instead. Same pixels, "
+            .. "different pipeline: rebuild the previews in Lightroom if you want the "
+            .. "fast path back."
+    end
     result.size_usable = (bestFitness == "ok")
-    if bestFitness == "too_small" then
+    if usedExportFallback then
+        -- Already explained above; do not overwrite it with a size warning.
+    elseif bestFitness == "too_small" then
         -- The dangerous one, and the one this tool used to hide.
         result.warning = string.format(
             "Lightroom returned a %s rendition for a %dpx request — SMALLER than "

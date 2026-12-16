@@ -196,11 +196,13 @@ Resumen: 12 cubiertas, 2 parciales y 2 bloqueadas. Lo pendiente de valor real so
 
 **Medición de tamaño de render (2026-12-13):** `get_photo_stats` y `cull_photos` aceptan `size` (64-2048, default 512). Medido sobre 3 RAW ARW de Bariloche 24: a 240 px y a 512 px tardó igual (~60 s por foto, 124 s para 2 de 3). Conclusión honesta: para RAW sin previews estándar, el tamaño no evita el render desde el sensor; el parámetro sirve cuando Lightroom ya tiene cacheado un preview igual o mayor. La solución sigue siendo construir las vistas previas estándar en Lightroom.
 
+**Fallback de preview por export (2026-12-16):** cuando el pipeline de thumbnails se niega a renderizar una foto (`error loading thumb` por caché de preview obsoleta tras un cambio de revelado), `get_photo_preview` ahora exporta la foto una vez (`LrExportSession` con `doExportOnNewTask`, en su propia tarea) y usa ese render. Además deja de esperar el timeout completo cuando solo llegaron errores. La ruta de export queda cubierta por specs con mocks; en vivo no se pudo ejercitar porque tras reiniciar Lightroom los thumbnails volvieron a responder.
+
 **No hacer:** un `git merge` del upstream. Las arquitecturas divergieron (nuestros handlers `HandlerAI`, `HandlerAIMasks`, `HandlerCatalog` no existen allí con esos nombres) y nuestras herramientas propias no tienen contrapartida. Cada port es una adaptación, no una copia.
 
 ## Estrategia de specs
 
-- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **576 specs, 0 fallos** (sin cambios: cull es TS). El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
+- Nuestro runner autoritativo es `scripts/run_lua_specs.py` (Lua 5.5 vía lupa): hoy **578 specs, 0 fallos** (sin cambios: cull es TS). El upstream usa `busted` con ~52 ficheros, por lo que sus specs **no se copian tal cual**: distinto harness y distintos nombres de módulo.
 - Regla por port: un `plugin/spec/*_spec.lua` nuevo con mocks locales + un contrato en `server/src/tool-contracts.ts` + su test en `server/src/*.test.ts`. Sin excepción.
 - Los guards de regresión existentes se extienden, no se reemplazan: `HandlerOrganization_spec.lua` ya lee el fuente y falla si se revierte alguno de los tres `LrTasks.pcall`; cualquier port que toque esos handlers debe conservarlo.
 - Specs del upstream a usar como **referencia de comportamiento**, no como código: `GuardedMaskWrite_spec.lua`, `HandlerRemoveFromCatalog_spec.lua`, `HandlerPreview_spec.lua` (estadísticas), `HandlerVirtualCopies_spec.lua` (fallos de selección), `HandlerAiMetadata_spec.lua`.
